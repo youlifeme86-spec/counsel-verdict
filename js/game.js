@@ -81,6 +81,7 @@
     result: saved.result || 'Bad',
     parent: saved.parent || 'D',
     difficulty: saved.difficulty || 'normal',
+    subject: saved.subject || 'auto',
     random: false
   };
   let S = null; // 한 판의 상태
@@ -98,11 +99,47 @@
 
   function epKey(result, parent) { return result + '-' + parent; }
 
+  /* ---------------------------------------------------- 과목 버전 (국어·영어·수학) */
+  const SUBJ = window.SUBJECTS || { names: {}, native: {}, variants: {} };
+  const SUBJ_NAMES = { auto: '원래 과목', kor: '국어', eng: '영어', math: '수학' };
+  function nativeSubject(key) { return SUBJ.native[key] || 'math'; }
+  function subjectOf(key, choice) {
+    const nat = nativeSubject(key);
+    if (!choice || choice === 'auto') return nat;
+    return choice;
+  }
+  function subjectLabel(code) { return SUBJ.names[code] || SUBJ_NAMES[code] || code; }
+  function setPath(obj, path, val) {
+    const parts = path.split('.');
+    let o = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const k = /^\d+$/.test(parts[i]) ? +parts[i] : parts[i];
+      if (o[k] === undefined) return false;
+      o = o[k];
+    }
+    const last = /^\d+$/.test(parts[parts.length - 1]) ? +parts[parts.length - 1] : parts[parts.length - 1];
+    o[last] = val;
+    return true;
+  }
+  function episodeFor(key, choice) {
+    const base = EPS[key];
+    const subj = subjectOf(key, choice);
+    if (subj === nativeSubject(key)) return { ep: base, subj };
+    const over = (SUBJ.variants[key] || {})[subj];
+    if (!over) return { ep: base, subj: nativeSubject(key) };
+    const ep = JSON.parse(JSON.stringify(base));
+    for (const [path, val] of Object.entries(over)) setPath(ep, path, val);
+    return { ep, subj };
+  }
+
+  window.__counselEpisodeFor = (key, choice) => episodeFor(key, choice).ep; // 자동 테스트용
+
   function newRun() {
-    const ep = EPS[epKey(P.result, P.parent)];
+    const key = epKey(P.result, P.parent);
+    const { ep, subj } = episodeFor(key, P.subject);
     const diff = COM.difficulties[P.difficulty];
     S = {
-      ep, diff,
+      ep, diff, key, subj, wrongByLine: {}, easyShown: {},
       trust: diff.start, start: diff.start,
       packed: [], memos: [],
       keywords: new Set(), keywordsAtTestimony: [],
@@ -217,7 +254,7 @@
         h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '🏆 랭킹'),
         h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '📝 게시판')
       )
-    ), h('div', { class: 'credit' }, '상상진학연구소 · 코치 연수용'));
+    ), h('div', { class: 'credit' }, '상상진학연구소'));
   }
 
   /* =========================================================
@@ -335,10 +372,15 @@
                   : '신뢰 3칸에서 시작, 힌트 없음, 돌발 이벤트 2회. "오늘의 상담(무작위)"으로 시작하면 학부모 유형도 비공개')
           ),
           h('div', null,
+            h('h3', null, '과목'),
+            chips(SUBJ_NAMES, 'subject', (k, v) => [v]),
+            h('p', { style: 'font-size:.72em;color:#555;margin:.2em 0 0' }, P.subject === 'auto'
+              ? `원래 과목: ${subjectLabel(nativeSubject(epKey(P.result, P.parent)))} (화마다 대본에 맞춰 쓴 과목)`
+              : `${SUBJ_NAMES[P.subject]} 버전 — 오답 분석, 상담 자료, 로드맵이 ${SUBJ_NAMES[P.subject]}에 맞게 바뀝니다.`),
             h('h3', null, '시험결과 × 학부모 유형'),
             matrix(),
             (P.random && P.difficulty === 'hard') ? h('p', { style: 'font-size:.8em;font-weight:700;color:#9b2f3c' }, '무작위 케이스 · 학부모 유형 비공개 (블라인드 상담)') : null,
-            h('p', { style: 'font-size:.75em;color:#555' }, '"준비 중" 칸은 대본을 추가하면 열립니다. (js/episodes.js)')
+            null
           )
         ),
         h('div', { class: 'row', style: 'margin-top:1em' },
@@ -547,7 +589,7 @@
   }
 
   /* 상담 파일 열기: mode 'view' | 'present' */
-  function openFile(mode) {
+  function openFile(mode, line) {
     return new Promise(resolve => {
       const box = h('div', { class: 'file-box' });
       const ov = h('div', { class: 'overlay shade' }, box);
@@ -558,13 +600,15 @@
         h('button', { class: 'btn ghost', onclick: () => close(null) }, '닫기')));
 
       const list = h('div', { class: 'ev-list' });
+      const sol = mode === 'present' && line && (S.wrongByLine[line.id] || 0) >= 2 && !S.solved[line.id] ? solutionFor(line) : null;
+      const suggest = sol ? sol.id : null;
       const all = [...S.packed];
       if (mode === 'present') for (const id of COM.prepPool) if (!all.includes(id)) all.push(id);
       for (const id of all) {
         const ev = COM.evidence[id];
         const packed = S.packed.includes(id);
         list.append(h('button', {
-          class: 'ev-card' + (mode === 'present' ? ' pick' : '') + (packed ? '' : ' off'),
+          class: 'ev-card' + (mode === 'present' ? ' pick' : '') + (packed ? '' : ' off') + (suggest === id ? ' suggest' : ''),
           onclick: mode === 'present' ? () => close(id) : null
         },
           pic(`ev_${id}`, ev.short, 'ev-img'),
@@ -741,6 +785,17 @@
     );
   }
 
+  /* 필수 문장을 다 풀었는데 결정적 한 마디 키워드가 없을 때, 그 키워드를 주는 문장 */
+  function finalKeyLine() {
+    if (!S.ep.required.every(id => S.solved[id])) return null;
+    const ans = fill(S.ep.final.answer);
+    if (S.keywords.has(ans)) return null;
+    for (const l of S.ep.testimony.lines) {
+      if (l.press && (l.press.keywords || []).some(k => fill(k) === ans)) return l.id;
+    }
+    return null;
+  }
+
   function showLine() {
     const lines = S.ep.testimony.lines;
     const line = lines[S.lineIdx];
@@ -749,9 +804,11 @@
     UI.text.className = 'text';
     UI.text.innerHTML = '';
     UI.next.style.display = 'none';
-    const dots = h('div', { class: 'dots' }, lines.map((l, i) => h('i', { class: (i === S.lineIdx ? 'cur ' : '') + (S.solved[l.id] ? 'solved' : '') })));
+    const keyId = finalKeyLine();
+    const dots = h('div', { class: 'dots' }, lines.map((l, i) => h('i', { class: (i === S.lineIdx ? 'cur ' : '') + (S.solved[l.id] ? 'solved' : '') + (l.id === keyId ? ' key' : '') })));
     UI.text.append(
-      h('div', { class: 'tlabel' }, `증언 ${S.lineIdx + 1} / ${lines.length} — ${S.ep.testimony.title}`),
+      h('div', { class: 'tlabel' }, `증언 ${S.lineIdx + 1} / ${lines.length} — ${S.ep.testimony.title}`,
+        line.id === keyId ? h('span', { class: 'key-tag' }, '🔑 마지막 열쇠: 이 문장에서 질문하기') : null),
       `“${fill(line.text)}”`,
       h('div', { class: 'tnav' },
         h('button', { onclick: e => { e.stopPropagation(); if (actionResolve) actionResolve({ type: 'prev' }); } }, '◀ 이전 문장'),
@@ -786,9 +843,13 @@
       const solvedBefore = Object.keys(S.solved).length;
       if (a.type === 'press') await doPress(line);
       if (a.type === 'present') {
-        const ev = await openFile('present');
+        const ev = await openFile('present', line);
         if (!ev) continue;
         await doPresent(line, ev);
+        if (S.trust > 0 && !S.solved[line.id]) {
+          S.wrongByLine[line.id] = (S.wrongByLine[line.id] || 0) + 1;
+          if (S.wrongByLine[line.id] >= 2) await easyHint(line);
+        }
       }
       if (S.trust <= 0) return false;
 
@@ -809,6 +870,27 @@
         if (!S.missingHinted) { S.missingHinted = true; await say('mentor', S.ep.final.missingHint); }
       }
     }
+  }
+
+  /* 같은 문장에서 자료 제시를 두 번 이상 놓치면: 정답 자료를 콕 집어 주는 쉬운 힌트 */
+  function solutionFor(line) {
+    for (const [id, e] of Object.entries(line.present || {})) {
+      if (e.solve) return { id };
+      if (e.followUp) { const f = e.followUp.find(x => x.solve); if (f) return { id, choice: f.text }; }
+    }
+    return null;
+  }
+  async function easyHint(line) {
+    const sol = solutionFor(line);
+    const first = !S.easyShown[line.id];
+    S.easyShown[line.id] = true;
+    if (!sol) { await say('mentor', '이 문장은 꼭 풀지 않아도 돼. ◀ ▶로 다른 문장을 보자.'); return; }
+    const name = COM.evidence[sol.id].name;
+    let msg = `쉬운 힌트! 이 문장에는 「${name}」을 제시해 봐.`;
+    if (sol.choice) { const t = fill(sol.choice); msg += ` 그다음엔 "${t.length > 26 ? t.slice(0, 26) + '…' : t}"를 고르면 돼.`; }
+    if (!S.packed.includes(sol.id)) msg += ' (안 챙겨 왔으면 휴대폰에서 꺼내야 해서 신뢰가 1 깎여.)';
+    if (!first) msg = msg.replace('쉬운 힌트!', '다시 한 번,');
+    await say('mentor', msg);
   }
 
   async function giveHint(line) {
@@ -955,11 +1037,11 @@
     const rm = S.ep.roadmap;
     const answers = {};
     for (const [k, v] of Object.entries(rm.blanks)) answers[k] = fill(v);
-    const otherStyles = Object.entries(COM.styles).filter(([k]) => k !== P.style);
-    let pool = [...Object.values(answers), ...rm.distractors.map(fill),
-      ...shuffle(otherStyles).slice(0, 2).map(([, v]) => v.plan),
-      ...shuffle(otherStyles).slice(0, 1).map(([, v]) => v.label)];
-    if (Object.values(rm.blanks).includes('{subjects}')) pool.push(...Object.entries(COM.levels).filter(([k]) => k !== P.level).map(([, v]) => v.subjects));
+    // 카드는 키워드만: 빈칸 정답 + 상담 중 모은 키워드 카드 (헷갈리게 하는 가짜 카드 없음)
+    const st = COM.styles[P.style];
+    await say('mentor', `${colloquial(P.studentName)} 성향 카드도 챙겨. 「${st.label}」, 「${st.plan}」.`);
+    addKeywords([st.label, st.plan]);
+    let pool = [...Object.values(answers), ...S.keywords];
     pool = shuffle([...new Set(pool)]);
 
     const parts = rm.template.split(/\[\[(b\d+)\]\]/);
@@ -1103,7 +1185,8 @@
       token: CFG.TOKEN || '',
       time: new Date().toISOString(),
       teacherName: P.teacherName,
-      caseKey: Object.keys(EPS).find(k => EPS[k] === S.ep) || '',
+      caseKey: S.key,
+      subject: subjectLabel(S.subj),
       coachName: coachName(),
       coachGender: P.gender === 'f' ? '여' : '남',
       studentName: P.studentName,
@@ -1113,7 +1196,7 @@
       result: S.ep.result,
       parentType: COM.parents[S.ep.parent].type,
       difficulty: S.diff.label,
-      episode: `제${S.ep.no}화 ${S.ep.title}`,
+      episode: `제${S.ep.no}화 ${S.ep.title} · ${subjectLabel(S.subj)}`,
       verdict: { success: '재등록', hold: '보류', fail: '휴회' }[verdict],
       trust: S.trust,
       empathy: rubric[0][1], data: rubric[1][1], fit: rubric[2][1], plan: rubric[3][1], closing: rubric[4][1],
@@ -1154,13 +1237,13 @@
     return {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       time: rec.time, teacherName: P.teacherName, caseKey: rec.caseKey,
-      epNo: S.ep.no, epTitle: S.ep.title, result: S.ep.result, parent: S.ep.parent,
+      epNo: S.ep.no, epTitle: S.ep.title, result: S.ep.result, parent: S.ep.parent, subject: S.subj,
       verdict, total: rec.total, trust: S.trust, rubric: rubric.map(r => r.slice(0, 3)),
       ngs: S.ngs.map(n => ({ phase: n.phase, label: n.label, text: n.text })),
       timeline: S.timeline.map(t => ({ label: t.label, trust: t.trust })),
       roadText: S.roadText, durationSec: rec.durationSec, difficulty: rec.difficulty,
       coachName: rec.coachName, studentName: rec.studentName, grade: rec.grade, level: rec.level, style: rec.style,
-      setup: { gender: P.gender, coachName: P.coachName, studentName: P.studentName, level: P.level, style: P.style, grade: P.grade, result: S.ep.result, parent: S.ep.parent, difficulty: P.difficulty }
+      setup: { gender: P.gender, coachName: P.coachName, studentName: P.studentName, level: P.level, style: P.style, grade: P.grade, result: S.ep.result, parent: S.ep.parent, difficulty: P.difficulty, subject: P.subject }
     };
   }
 
@@ -1183,12 +1266,13 @@
       h('div', { class: 'report-head' },
         opts.review ? h('span', { class: 'review-tag' }, `복기 · ${fmtDate(play.time)}`) : null,
         h('h2', { style: 'margin:0' }, `제${play.epNo}화 「${play.epTitle}」 리포트`),
+        play.subject ? h('span', { class: 'subj-tag' }, subjectLabel(play.subject)) : null,
         h('span', { class: 'badge ' + play.verdict }, VLABEL[play.verdict]),
         h('div', { class: 'spacer' }),
         h('span', { class: 'score-big' }, `${play.total}`), h('span', null, ' / 10')),
       h('p', { style: 'font-size:.8em;color:#555;margin:.2em 0' }, `${play.coachName} 코치 · ${play.studentName} (${play.grade}, ${play.level}, ${play.style}) · ${parent.type} ${parent.name} · ${play.difficulty} · ${fmtDur(play.durationSec)}`),
       h('div', { class: 'two-col' },
-        h('div', null, h('h3', null, '연수 채점 기준 10점'), table,
+        h('div', null, h('h3', null, '채점 기준 10점'), table,
           h('h3', null, '금지 멘트'), ngBox),
         h('div', null, h('h3', null, '장면별 신뢰 변화'), h('div', { class: 'timeline' }, timelineSvg(play.timeline)),
           h('h3', null, '완성한 로드맵 브리핑'), h('div', { class: 'road-final' }, play.roadText),
@@ -1430,7 +1514,7 @@
       for (let i = 1; i <= 5; i++) stars.append(h('button', { class: 'star' + (i <= rating ? ' on' : ''), title: `${i}점`, onclick: () => { rating = i; drawStars(); } }, '★'));
     };
     drawStars();
-    const review = h('textarea', { maxlength: 500, rows: 3, placeholder: '좋았던 점, 연수에 도움이 된 점, 아쉬운 점을 자유롭게 적어 주세요.' });
+    const review = h('textarea', { maxlength: 500, rows: 3, placeholder: '좋았던 점, 상담 연습에 도움이 된 점, 아쉬운 점을 자유롭게 적어 주세요.' });
     const idea = h('textarea', { maxlength: 500, rows: 3, placeholder: '어색한 대사, 버그, 이런 케이스나 기능이 있으면 좋겠다는 아이디어' });
     const warn = h('p', { class: 'warn-line hidden' }, '별점이나 내용 중 하나는 남겨 주세요.');
     const wrap = h('div', { class: 'modal-wrap' });
@@ -1451,7 +1535,7 @@
       const r = await postSheet(post);
       modal.innerHTML = '';
       modal.append(h('h2', null, '고마워요!'),
-        h('p', null, r === 'sent' ? '게시판에 올렸어요. 남겨 주신 의견은 다음 연수 준비에 반영할게요.' : '이 브라우저 게시판에 저장했어요. (Apps Script를 연결하면 모두가 함께 보는 게시판이 돼요)'),
+        h('p', null, r === 'sent' ? '게시판에 올렸어요. 남겨 주신 의견은 다음 업데이트에 반영할게요.' : '이 브라우저 게시판에 저장했어요. (Apps Script를 연결하면 모두가 함께 보는 게시판이 돼요)'),
         h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:1em' },
           h('button', { class: 'btn ghost', onclick: close }, '닫기'),
           h('button', { class: 'btn gold', onclick: () => boardScreen() }, '게시판 보기')));
@@ -1703,7 +1787,7 @@
     const ep = { no: play.epNo, title: play.epTitle }, par = COM.parents[play.parent];
     x.fillStyle = '#1b2340'; x.font = `900 40px ${F}`; x.fillText(`제${ep.no}화 「${ep.title}」`, 74, 138);
     x.fillStyle = '#3d3a33'; x.font = `600 19px ${F}`;
-    x.fillText(`${COM.results[play.result]} × ${par.type} ${par.name} · ${play.difficulty} · ${fmtDur(play.durationSec)} · ${play.coachName} 코치`, 74, 172);
+    x.fillText(`${play.subject ? subjectLabel(play.subject) + ' · ' : ''}${COM.results[play.result]} × ${par.type} ${par.name} · ${play.difficulty} · ${fmtDur(play.durationSec)} · ${play.coachName} 코치`, 74, 172);
     // 판결 배지 + 점수
     const vCol = { success: '#2f9e57', hold: '#e39a1b', fail: '#d64545' }[play.verdict];
     round(370, 202, 150, 62, 14); x.fillStyle = vCol; x.fill();
@@ -1732,7 +1816,7 @@
     x.fillStyle = '#3d3a33'; x.font = `500 15px ${F}`;
     const all = wrapText(x, play.roadText || '', 316), lines = all.slice(0, 3);
     lines.forEach((ln, i) => x.fillText(ln + (i === 2 && all.length > 3 ? '…' : ''), 810, 336 + i * 21));
-    x.fillStyle = '#6b6658'; x.font = `600 14px ${F}`; x.textAlign = 'center'; x.fillText('상상진학연구소 · 코치 연수', 570, H - 44); x.textAlign = 'left';
+    x.fillStyle = '#6b6658'; x.font = `600 14px ${F}`; x.textAlign = 'center'; x.fillText('상상진학연구소', 570, H - 44); x.textAlign = 'left';
     return c;
   }
   async function resultImageModal(play) {
@@ -1778,7 +1862,7 @@
         h('p', null, '안내받은 접속 비밀번호를 입력해 주세요.'),
         h('div', { class: 'row', style: 'justify-content:center' }, input, h('button', { class: 'btn gold', onclick: enter }, '입장')),
         err)),
-      h('div', { class: 'credit' }, '상상진학연구소 · 코치 연수용'));
+      h('div', { class: 'credit' }, '상상진학연구소'));
     setTimeout(() => input.focus(), 50);
   }
 

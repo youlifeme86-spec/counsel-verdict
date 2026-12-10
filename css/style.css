@@ -412,3 +412,13 @@ table.rank tr.mine td { background: #fff1c9; font-weight: 800; }
 .gate { background: rgba(251,243,223,.96); border: 0.15em solid var(--navy); border-radius: 1em; padding: 1.2em 1.8em; text-align: center; margin-top: 1em; }
 .gate b { font-size: 1.1em; color: var(--navy); }
 .gate p { font-size: 0.85em; margin: 0.4em 0 0.8em; }
+
+/* 과목 표시 · 쉬운 힌트 강조 */
+.subj-tag { background: #eef0fa; color: var(--navy); border: 0.1em solid var(--line); border-radius: 0.4em; padding: 0.1em 0.6em; font-size: 0.8em; font-weight: 800; }
+.ev-card.suggest { outline: 0.2em solid var(--gold); box-shadow: 0 0 0 0.35em rgba(242,181,68,.35); animation: suggestPulse 1.2s ease-in-out infinite; }
+.ev-card.suggest::after { content: '선배 추천'; position: absolute; top: 0.3em; right: 0.4em; background: var(--gold); color: var(--ink); font-size: 0.7em; font-weight: 900; padding: 0.1em 0.5em; border-radius: 0.4em; }
+@keyframes suggestPulse { 50% { box-shadow: 0 0 0 0.6em rgba(242,181,68,.15); } }
+.dots i.key { background: var(--gold); animation: keyPulse 0.9s ease-in-out infinite; }
+@keyframes keyPulse { 50% { transform: scale(1.5); box-shadow: 0 0 0.5em var(--gold); } }
+.key-tag { margin-left: 0.8em; background: var(--gold); color: var(--ink); border-radius: 0.4em; padding: 0.05em 0.5em; font-size: 0.95em; }
+.ev-card.suggest { position: relative; opacity: 1; }

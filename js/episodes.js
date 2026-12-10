@@ -7,7 +7,7 @@
    {grade}    새 학년 (예비 고1 등)
    {adv}      학년별 선행 과목 (공통수학1 등)
    {subjects} 학생 수준별 과목 수 (2~4과목 등)
-   {style}    학생 성향 이름 (조용한 계획형 등)
+   {style}    학생 성향 이름 (MBTI 키워드: EP형·IJ형·ST형·NF형)
    {plan}     성향에 맞는 계획 방식 (예비일을 넣은 주간 계획 등)
    {title}    학부모 호칭 (어머님 / 아버님)
    ========================================================= */
@@ -46,10 +46,10 @@ window.COMMON = {
     low: { label: '하위권', subjects: '1과목 집중' }
   },
   styles: {
-    EP: { label: '말하는 마감형', plan: '하루 단위 짧은 마감', axis: 'E·P' },
-    IJ: { label: '조용한 계획형', plan: '예비일을 넣은 주간 계획', axis: 'I·J' },
-    ST: { label: '구체 근거형', plan: '대표 유형부터 단계별 체크리스트', axis: 'S·T' },
-    NF: { label: '의미 관계형', plan: '목표를 먼저 함께 정하는 계획', axis: 'N·F' }
+    EP: { label: 'EP형', plan: '하루 단위 짧은 마감', axis: '외향·즉흥' },
+    IJ: { label: 'IJ형', plan: '예비일을 넣은 주간 계획', axis: '내향·계획' },
+    ST: { label: 'ST형', plan: '대표 유형부터 단계별 체크리스트', axis: '감각·사고' },
+    NF: { label: 'NF형', plan: '목표를 먼저 함께 정하는 계획', axis: '직관·감정' }
   },
   grades: {
     m1: { label: '예비 중1', adv: '중1 수학' },
