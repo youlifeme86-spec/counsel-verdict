@@ -15,6 +15,11 @@
  * 시트
  * - 플레이기록: 판결이 날 때마다 한 줄. 랭킹은 여기서 계산합니다.
  * - 게시판: 후기 · 서비스 평가 · 오류/아이디어. 글을 숨기려면 "숨김" 칸에 Y를 적으세요.
+ * - 접속기록: 접속 · 상담 시작 · 중도 종료(quit) · 이탈(leave) · 복귀(return). 관리자 페이지가 씁니다.
+ *
+ * 관리자 페이지 (admin.html)
+ * - [프로젝트 설정(톱니)] → [스크립트 속성]에 ADMIN_KEY = 관리자 비밀번호 를 추가하세요.
+ *   비밀번호는 이 코드와 GitHub에 적지 않습니다. 맞을 때만 실명이 담긴 전체 기록을 내보냅니다.
  *
  * 개인정보
  * - 랭킹 · 게시판 · 다른 사람 기록은 이름 가운데를 가려서(김*운) 내보냅니다. 실명은 시트에만 남습니다.
@@ -52,8 +57,29 @@ const COLUMNS = [
   ['durationSec', '플레이 시간(초)'],
   ['device', '기기'],
   ['teacherName', '선생님 이름'],
-  ['caseKey', '케이스']
+  ['caseKey', '케이스'],
+  ['sessionId', '판 번호'],
+  ['deviceId', '기기 번호'],
+  ['subject', '과목']
 ];
+
+const EVENT_SHEET = '접속기록';
+const EVENT_COLUMNS = [
+  ['time', '시간'],
+  ['event', '종류'],
+  ['teacherName', '선생님 이름'],
+  ['deviceId', '기기 번호'],
+  ['sessionId', '판 번호'],
+  ['caseKey', '케이스'],
+  ['episode', '에피소드'],
+  ['subject', '과목'],
+  ['grade', '학년'],
+  ['difficulty', '난이도'],
+  ['stage', '진행 단계'],
+  ['elapsedSec', '경과(초)'],
+  ['device', '기기']
+];
+const EVENT_TYPES = ['visit', 'start', 'quit', 'leave', 'return'];
 
 const BOARD_COLUMNS = [
   ['time', '시간'],
@@ -127,7 +153,15 @@ function doPost(e) {
     const lock = LockService.getScriptLock();
     lock.waitLock(5000);
     try {
-      if (data.type === 'feedback') {
+      if (data.type === 'event') {
+        if (EVENT_TYPES.indexOf(data.event) < 0) return json_({ ok: false, error: 'event' });
+        const sh = getSheet_(EVENT_SHEET, EVENT_COLUMNS);
+        sh.appendRow(EVENT_COLUMNS.map(([key]) => {
+          if (key === 'time') return data.time ? new Date(data.time) : new Date();
+          if (key === 'elapsedSec') return Number(data.elapsedSec) || 0;
+          return clip_(data[key], 100);
+        }));
+      } else if (data.type === 'feedback') {
         const sh = getSheet_(BOARD_SHEET, BOARD_COLUMNS);
         const rating = Math.max(0, Math.min(5, Math.round(Number(data.rating) || 0)));
         sh.appendRow(BOARD_COLUMNS.map(([key]) => {
@@ -161,6 +195,7 @@ function doPost(e) {
  */
 function doGet(e) {
   const p = (e && e.parameter) || {};
+  if (p.action === 'admin') return json_(admin_(p.key));
   if (p.token !== TOKEN) return json_({ ok: false, error: 'token' });
   const action = p.action || 'records';
   if (action === 'ranking') return json_(ranking_(p.case || 'all', p.name));
@@ -236,8 +271,26 @@ function board_() {
   return { ok: true, count: posts.length, rated: rated.length, avg: avg, posts: posts.slice(0, 100) };
 }
 
+/** 관리자: 스크립트 속성 ADMIN_KEY와 맞을 때만 실명 포함 전체 기록 */
+function admin_(key) {
+  const real = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
+  if (!real) return { ok: false, error: 'no-admin-key' };
+  if (String(key || '') !== real) {
+    Utilities.sleep(800);
+    return { ok: false, error: 'admin-key' };
+  }
+  return {
+    ok: true,
+    now: new Date().toISOString(),
+    plays: readRows_(SHEET_NAME, COLUMNS),
+    events: readRows_(EVENT_SHEET, EVENT_COLUMNS),
+    board: readRows_(BOARD_SHEET, BOARD_COLUMNS)
+  };
+}
+
 /** 편집기에서 한 번 실행해 보면 시트 2개와 권한이 준비됩니다. */
 function setup() {
   getSheet_(SHEET_NAME, COLUMNS);
   getSheet_(BOARD_SHEET, BOARD_COLUMNS);
+  getSheet_(EVENT_SHEET, EVENT_COLUMNS);
 }

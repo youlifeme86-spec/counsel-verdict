@@ -422,3 +422,6 @@ table.rank tr.mine td { background: #fff1c9; font-weight: 800; }
 @keyframes keyPulse { 50% { transform: scale(1.5); box-shadow: 0 0 0.5em var(--gold); } }
 .key-tag { margin-left: 0.8em; background: var(--gold); color: var(--ink); border-radius: 0.4em; padding: 0.05em 0.5em; font-size: 0.95em; }
 .ev-card.suggest { position: relative; opacity: 1; }
+
+.who-line { margin-top: 0.8em; font-size: 0.75em; color: var(--navy); background: rgba(251,243,223,.95); border: 0.1em solid var(--navy); border-radius: 999px; padding: 0.3em 1em; }
+.who-line a { color: var(--maroon); font-weight: 700; }

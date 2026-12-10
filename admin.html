@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>상담실의 판결 — 관리자</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
+  <style>
+    :root { --navy: #1b2340; --cream: #fbf3df; --gold: #f2b544; --good: #2f9e57; --warn: #e39a1b; --bad: #d64545; --line: #e3dcc8; --muted: #6b6f80; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; background: #f5f1e6; color: #1a1d29; font-size: 15px; }
+    header { background: var(--navy); color: #fff; padding: 12px 20px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; position: sticky; top: 0; z-index: 5; }
+    header h1 { font-size: 17px; margin: 0 12px 0 0; }
+    header .sp { flex: 1; }
+    nav { display: flex; gap: 4px; flex-wrap: wrap; }
+    nav button, .btn { border: 1px solid #c9cff0; background: transparent; color: #fff; padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 14px; }
+    nav button.on { background: var(--gold); color: var(--navy); border-color: var(--gold); font-weight: 700; }
+    .btn.dark { color: var(--navy); border-color: var(--navy); }
+    .btn.gold { background: var(--gold); border-color: var(--gold); color: var(--navy); font-weight: 700; }
+    select, input[type=text], input[type=password] { font: inherit; padding: 6px 10px; border: 1px solid #b9b3a0; border-radius: 8px; background: #fff; }
+    main { padding: 16px 20px 40px; max-width: 1280px; margin: 0 auto; }
+    .filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; font-size: 14px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+    .card .k { font-size: 13px; color: var(--muted); }
+    .card .v { font-size: 26px; font-weight: 800; color: var(--navy); margin-top: 2px; }
+    .card .s { font-size: 12px; color: var(--muted); }
+    .box { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 16px; overflow-x: auto; }
+    .box h2 { font-size: 16px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+    .box h2 .sp { flex: 1; }
+    table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+    th, td { padding: 7px 8px; border-bottom: 1px solid #eee7d6; text-align: left; white-space: nowrap; }
+    th { background: #faf6ea; font-weight: 700; position: sticky; top: 0; cursor: pointer; user-select: none; }
+    td.num, th.num { text-align: right; }
+    tr.click { cursor: pointer; }
+    tr.click:hover td { background: #fff8e1; }
+    .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .t-good { background: #e3f4e8; color: var(--good); }
+    .t-hold { background: #fdf1da; color: #a86a00; }
+    .t-bad { background: #fbe3e3; color: var(--bad); }
+    .t-quit { background: #ece9f5; color: #5a4fa0; }
+    .t-run { background: #e6eefc; color: #2f5fb3; }
+    .t-test { background: #eee; color: #777; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .login { max-width: 360px; margin: 12vh auto; background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 28px; text-align: center; }
+    .login h1 { color: var(--navy); font-size: 20px; margin: 0 0 6px; }
+    .login input { width: 100%; margin: 14px 0 10px; }
+    .err { color: var(--bad); font-size: 13px; min-height: 18px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } main { padding: 12px; } }
+    .bar { height: 10px; background: var(--navy); border-radius: 5px; }
+    .back { color: var(--navy); cursor: pointer; font-weight: 700; margin-bottom: 10px; display: inline-block; }
+    svg text { font-family: inherit; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script src="js/config.js?v=20261211e"></script>
+  <script src="js/episodes.js?v=20261211e"></script>
+  <script src="js/admin.js?v=20261211e"></script>
+</body>
+</html>

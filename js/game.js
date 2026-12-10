@@ -172,6 +172,7 @@
       blind: diff.blind && !!P.random,
       timeline: [{ label: '시작', trust: diff.start }],
       retries: 0, missingHinted: false,
+      sessionId: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       startedAt: Date.now()
     };
   }
@@ -272,7 +273,9 @@
         h('button', { class: 'btn ghost', onclick: () => noteScreen() }, '📒 상담 노트'),
         h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '🏆 랭킹'),
         h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '📝 게시판')
-      )
+      ),
+      P.teacherName ? h('div', { class: 'who-line' }, `${P.teacherName} 선생님으로 기록돼요 · `,
+        h('a', { href: '#', onclick: e => { e.preventDefault(); gateScreen(true); } }, '다른 선생님이세요?')) : null
     ), h('div', { class: 'credit' }, '상상진학연구소'));
   }
 
@@ -285,7 +288,7 @@
     const nameInput = h('input', { class: 'text', maxlength: 8, placeholder: COM.coaches[P.gender].name, value: P.coachName });
     const cards = h('div', { class: 'coach-cards' });
     const teacherInput = h('input', { class: 'text', maxlength: 10, placeholder: '예: 김지운', value: P.teacherName });
-    const teacherWarn = h('p', { class: 'warn-line hidden' }, '랭킹과 기록에 쓸 내 이름을 적어 주세요.');
+    const teacherWarn = h('p', { class: 'warn-line hidden' }, '기록에 쓸 선생님 실명을 한글로 적어 주세요. (2~6글자)');
 
     function drawCards() {
       cards.innerHTML = '';
@@ -322,7 +325,8 @@
           class: 'btn gold', onclick: () => {
             P.coachName = nameInput.value.trim();
             P.teacherName = teacherInput.value.trim();
-            if (!P.teacherName) { teacherWarn.classList.remove('hidden'); teacherInput.focus(); return; }
+            P.teacherName = P.teacherName.replace(/\s/g, '');
+            if (!NAME_RE.test(P.teacherName)) { teacherWarn.classList.remove('hidden'); teacherInput.focus(); return; }
             store.set('counsel-profile', P);
             caseScreen();
           }
@@ -605,7 +609,7 @@
 
   async function confirmQuit() {
     const i = await choose('상담을 그만두고 처음으로 돌아갈까요? (기록은 남지 않습니다)', ['계속하기', '처음으로']);
-    if (i === 1) { S = null; titleScreen(); }
+    if (i === 1) { logEvent('quit'); S = null; titleScreen(); }
   }
 
   /* 상담 파일 열기: mode 'view' | 'present' */
@@ -665,7 +669,9 @@
      5. 게임 진행
      ========================================================= */
   async function startGame() {
+    if (S && S.sessionId && !S.done) logEvent('quit');
     newRun();
+    logEvent('start');
     buildPlayStage('bg_desk');
     try {
       await prepPhase();
@@ -674,7 +680,7 @@
         const ok = await testimonyPhase();
         if (ok) break;
         const again = await gameOver();
-        if (!again) { titleScreen(); return; }
+        if (!again) { logEvent('quit'); S.done = true; titleScreen(); return; }
         resetTestimony();
       }
       await finalPhase();
@@ -764,6 +770,7 @@
 
   /* --- 오프닝 */
   async function openingPhase() {
+    S.phase = 'opening';
     setBg('bg_office');
     S.phase = 'testimony';
     moodMusic();
@@ -1147,6 +1154,7 @@
 
   /* --- 판결 */
   async function verdictPhase() {
+    S.phase = 'verdict';
     const v = S.trust >= 7 ? 'success' : S.trust >= 4 ? 'hold' : 'fail';
     const label = { success: '재등록', hold: '보류', fail: '휴회' }[v];
     BGM.play(v === 'success' ? 'ending' : 'sincere');
@@ -1227,7 +1235,8 @@
       retries: S.retries,
       hintsUsed: S.hintsUsed,
       durationSec: Math.round((Date.now() - S.startedAt) / 1000),
-      device: /Mobi/i.test(navigator.userAgent) ? '모바일' : 'PC'
+      device: /Mobi/i.test(navigator.userAgent) ? '모바일' : 'PC',
+      sessionId: S.sessionId, deviceId: DEVICE_ID
     };
   }
 
@@ -1244,6 +1253,43 @@
       return 'error';
     }
   }
+
+  /* --- 이용 기록 (관리자 페이지용): 접속 · 상담 시작 · 중도 종료 · 이탈 */
+  const DEVICE_ID = (() => {
+    let id = store.get('counsel-device', '');
+    if (!id) { id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); store.set('counsel-device', id); }
+    return id;
+  })();
+  const PHASE_LABEL = { prep: '상담 준비', opening: '첫마디', testimony: '증언', over: '휴회 후', final: '결정적 한 마디', roadmap: '로드맵', verdict: '판결' };
+  function eventBase(ev) {
+    const o = {
+      token: CFG.TOKEN || '', type: 'event', event: ev, time: new Date().toISOString(),
+      deviceId: DEVICE_ID, teacherName: P.teacherName || '',
+      device: /Mobi/i.test(navigator.userAgent) ? '모바일' : 'PC'
+    };
+    if (S && S.sessionId) {
+      Object.assign(o, {
+        sessionId: S.sessionId, caseKey: S.key,
+        episode: `제${S.ep.no}화 ${S.ep.title} · ${subjectLabel(S.subj)}`,
+        subject: subjectLabel(S.subj), grade: COM.grades[P.grade].label, difficulty: S.diff.label,
+        stage: PHASE_LABEL[S.phase] || S.phase || '',
+        elapsedSec: Math.round((Date.now() - S.startedAt) / 1000)
+      });
+    }
+    return o;
+  }
+  function logEvent(ev) { postSheet(eventBase(ev)); }
+  function logLeave() {
+    if (!S || !S.sessionId || S.done || S.leaveSent || !CFG.APPS_SCRIPT_URL) return;
+    S.leaveSent = true;
+    const body = JSON.stringify(eventBase('leave'));
+    try {
+      if (!(navigator.sendBeacon && navigator.sendBeacon(CFG.APPS_SCRIPT_URL, new Blob([body], { type: 'text/plain;charset=utf-8' }))))
+        fetch(CFG.APPS_SCRIPT_URL, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body });
+    } catch (e) {}
+  }
+  window.addEventListener('pagehide', logLeave);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') logLeave(); else if (S && S.leaveSent && !S.done) { S.leaveSent = false; logEvent('return'); } });
 
   async function sendRecord(rec) {
     const local = store.get('counsel-records', []);
@@ -1324,6 +1370,7 @@
         h('button', { class: 'btn gold', onclick: startGame }, '같은 케이스 다시')));
     const panel = renderReport(play, { footer });
     stage.append(panel);
+    S.done = true;
     sendRecord(rec).then(async r => {
       status.textContent = r === 'sent' ? '기록을 구글 시트로 보냈어요.' : r === 'local' ? '이 브라우저에 기록했어요.' : '시트 전송에 실패해 이 브라우저에만 기록했어요.';
       const rk = await loadRanking(rec.caseKey);
@@ -1865,28 +1912,43 @@
     return 'h' + hsh.toString(16);
   }
   window.counselHash = counselHash;
-  function gateScreen() {
+  const NAME_RE = /^[가-힣]{2,6}$/;
+  function needPassword() { return !!CFG.ACCESS_HASH && store.get('counsel-unlocked', '') !== CFG.ACCESS_HASH; }
+  /* 입장: 비밀번호 + 선생님 실명. changeName이면 이름만 다시 받음 */
+  function gateScreen(changeName) {
     newStage('bg_title');
     BGM.play('title');
+    const askPw = needPassword();
     const input = h('input', { class: 'text', type: 'password', placeholder: '접속 비밀번호', autocomplete: 'off' });
-    const err = h('p', { class: 'warn-line hidden' }, '비밀번호가 맞지 않아요.');
+    const nameIn = h('input', { class: 'text', maxlength: 6, placeholder: '실명 (예: 김지운)', autocomplete: 'name', value: changeName ? '' : (P.teacherName || '') });
+    const err = h('p', { class: 'warn-line hidden' }, '');
+    const fail = (msg, el) => { err.textContent = msg; err.classList.remove('hidden'); el.focus(); el.select && el.select(); };
     const enter = () => {
-      if (counselHash(input.value.trim()) === CFG.ACCESS_HASH) { store.set('counsel-unlocked', CFG.ACCESS_HASH); titleScreen(); }
-      else { err.classList.remove('hidden'); input.select(); }
+      if (askPw && counselHash(input.value.trim()) !== CFG.ACCESS_HASH) return fail('비밀번호가 맞지 않아요.', input);
+      const nm = nameIn.value.replace(/\s/g, '');
+      if (!NAME_RE.test(nm)) return fail('선생님 실명을 한글로 적어 주세요. (2~6글자, 별명·영문 안 돼요)', nameIn);
+      if (askPw) store.set('counsel-unlocked', CFG.ACCESS_HASH);
+      P.teacherName = nm;
+      store.set('counsel-profile', P);
+      logEvent('visit');
+      titleScreen();
     };
-    input.addEventListener('keydown', e => { if (e.key === 'Enter') enter(); });
+    for (const el of [input, nameIn]) el.addEventListener('keydown', e => { if (e.key === 'Enter') enter(); });
     stage.append(h('div', { class: 'title-wrap' },
       h('div', { class: 'logo' }, '상담실의 판결'),
       h('div', { class: 'gate' },
-        h('b', null, '상담시뮬레이션 연결하기'),
-        h('p', null, '안내받은 접속 비밀번호를 입력해 주세요.'),
-        h('div', { class: 'row', style: 'justify-content:center' }, input, h('button', { class: 'btn gold', onclick: enter }, '입장')),
-        err)),
+        h('b', null, changeName ? '선생님 이름 바꾸기' : '상담시뮬레이션 연결하기'),
+        h('p', null, askPw ? '안내받은 접속 비밀번호와 선생님 실명을 입력해 주세요.' : '기록에 남길 선생님 실명을 입력해 주세요.'),
+        askPw ? h('div', { class: 'row', style: 'justify-content:center' }, input) : null,
+        h('div', { class: 'row', style: 'justify-content:center' }, nameIn, h('button', { class: 'btn gold', onclick: enter }, '입장')),
+        h('p', { class: 'muted', style: 'font-size:.7em;margin:.4em 0 0' }, '실명은 관리자만 봐요. 랭킹과 게시판에는 김*운처럼 가려져요.'),
+        err,
+        changeName ? h('button', { class: 'btn ghost', style: 'margin-top:.5em', onclick: titleScreen }, '취소') : null)),
       h('div', { class: 'credit' }, '상상진학연구소'));
-    setTimeout(() => input.focus(), 50);
+    setTimeout(() => (askPw ? input : nameIn).focus(), 50);
   }
 
   /* ---------------------------------------------------- 시작 */
-  if (CFG.ACCESS_HASH && store.get('counsel-unlocked', '') !== CFG.ACCESS_HASH) gateScreen();
-  else titleScreen();
+  if (needPassword() || !NAME_RE.test(P.teacherName || '')) gateScreen();
+  else { logEvent('visit'); titleScreen(); }
 })();
