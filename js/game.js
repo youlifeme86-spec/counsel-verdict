@@ -1,0 +1,1491 @@
+/* =========================================================
+   상담실의 판결 — 게임 엔진
+   화면 흐름: 타이틀 → 코치 선택 → 케이스 선택 → 준비 파트 → 오프닝
+            → 증언과 추궁 → 결정적 한 마디 → 로드맵 빈칸 → 판결 → 리포트
+   ========================================================= */
+(() => {
+  'use strict';
+
+  const CFG = window.GAME_CONFIG || {};
+  const COM = window.COMMON;
+  const EPS = window.EPISODES;
+  const ASSET = CFG.ASSET_PATH || 'assets/';
+  const SPEED = CFG.TEXT_SPEED || 22;
+  const app = document.getElementById('app');
+
+  /* ---------------------------------------------------- 도구 */
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const shuffle = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === 'class') e.className = v;
+        else if (k === 'html') e.innerHTML = v;
+        else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+        else e.setAttribute(k, v === true ? '' : v);
+      }
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+    return e;
+  }
+
+  // 이미지: 파일이 없으면 자리표시 상자로 바꿔 끼움
+  function pic(file, label, cls) {
+    const img = h('img', { class: cls || '', alt: label || '' });
+    img.onerror = () => {
+      const box = h('div', { class: (cls || '') + ' ph' }, h('span', null, label || file));
+      if (img.parentNode) img.replaceWith(box);
+      else img._fallback = box;
+    };
+    img.src = ASSET + file + '.png';
+    return img;
+  }
+
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 불가 환경 */ } }
+  };
+
+  function hasBatchim(word) {
+    const c = word.charCodeAt(word.length - 1);
+    if (c < 0xac00 || c > 0xd7a3) return false;
+    return (c - 0xac00) % 28 !== 0;
+  }
+  const colloquial = name => (hasBatchim(name) ? name + '이' : name);
+
+  /* ---------------------------------------------------- 화면 배율 */
+  function fit() {
+    const u = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    document.documentElement.style.setProperty('--u', u.toFixed(4));
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  /* ---------------------------------------------------- 상태 */
+  const saved = store.get('counsel-profile', {});
+  const P = {
+    gender: saved.gender || 'f',
+    coachName: saved.coachName || '',
+    teacherName: saved.teacherName || '',
+    studentName: saved.studentName || '민준',
+    level: saved.level || 'mid',
+    style: saved.style || 'IJ',
+    grade: saved.grade || 'h1',
+    result: saved.result || 'Bad',
+    parent: saved.parent || 'D',
+    difficulty: saved.difficulty || 'normal',
+    random: false
+  };
+  let S = null; // 한 판의 상태
+
+  const coachName = () => P.coachName || COM.coaches[P.gender].name;
+  const parentOf = () => COM.parents[S.ep.parent];
+  const fill = text => String(text)
+    .replace(/\{S\}/g, colloquial(P.studentName))
+    .replace(/\{grade\}/g, COM.grades[P.grade].label)
+    .replace(/\{adv\}/g, COM.grades[P.grade].adv)
+    .replace(/\{subjects\}/g, COM.levels[P.level].subjects)
+    .replace(/\{style\}/g, COM.styles[P.style].label)
+    .replace(/\{plan\}/g, COM.styles[P.style].plan)
+    .replace(/\{title\}/g, S ? parentOf().title : '어머님');
+
+  function epKey(result, parent) { return result + '-' + parent; }
+
+  function newRun() {
+    const ep = EPS[epKey(P.result, P.parent)];
+    const diff = COM.difficulties[P.difficulty];
+    S = {
+      ep, diff,
+      trust: diff.start, start: diff.start,
+      packed: [], memos: [],
+      keywords: new Set(), keywordsAtTestimony: [],
+      solved: {}, pressed: {},
+      lineIdx: 0,
+      hintsLeft: diff.hints, hintsUsed: 0,
+      wrongPresents: 0, traps: 0, ngs: [],
+      openingBest: false, eventsRun: 0, eventsBest: 0,
+      finalTries: 0, typeGuessRight: null,
+      roadCorrect: 0, roadTotal: 0, roadText: '',
+      blind: diff.blind && !!P.random,
+      timeline: [{ label: '시작', trust: diff.start }],
+      retries: 0, missingHinted: false,
+      startedAt: Date.now()
+    };
+  }
+
+
+  /* ---------------------------------------------------- 배경음악 */
+  const BGM = (() => {
+    const FILES = { title: 'bgm_title', prep: 'bgm_prep', testimony: 'bgm_testimony', crisis: 'bgm_crisis', sincere: 'bgm_sincere', ending: 'bgm_ending' };
+    const VOL = typeof CFG.BGM_VOLUME === 'number' ? CFG.BGM_VOLUME : 0.35;
+    const cache = {};
+    const btns = new Set();
+    let on = true, unlocked = false, wanted = null, cur = null, curKey = null;
+    try { on = localStorage.getItem('cv_bgm') !== 'off'; } catch (e) {}
+
+    function el(key) {
+      if (!cache[key]) {
+        const a = new Audio(ASSET + 'audio/' + FILES[key] + '.mp3');
+        a.loop = true; a.preload = 'auto'; a.volume = 0; a._tok = 0;
+        a.addEventListener('error', () => { a.dead = true; });
+        cache[key] = a;
+      }
+      return cache[key];
+    }
+    function fade(a, to, ms, done) {
+      const tok = ++a._tok, from = a.volume, t0 = performance.now();
+      const step = () => {
+        if (tok !== a._tok) return;
+        const k = Math.min(1, (performance.now() - t0) / ms);
+        a.volume = clamp(from + (to - from) * k, 0, 1);
+        if (k < 1) setTimeout(step, 30); else if (done) done();
+      };
+      step();
+    }
+    function stopCur(ms) {
+      if (!cur) return;
+      const a = cur; cur = null;
+      fade(a, 0, ms, () => a.pause());
+    }
+    function play(key) {
+      wanted = key;
+      if (!on || !unlocked || curKey === key) return;
+      curKey = key;
+      stopCur(700);
+      if (!key || !FILES[key]) return;
+      const a = el(key);
+      if (a.dead) return;
+      cur = a;
+      try { a.currentTime = 0; } catch (e) {}
+      const p = a.play();
+      if (p && p.catch) p.catch(() => {});
+      fade(a, VOL, 700);
+    }
+    function refresh() { const k = wanted; curKey = undefined; play(k); }
+    function unlock() { if (unlocked) return; unlocked = true; refresh(); }
+    document.addEventListener('pointerdown', unlock, true);
+    document.addEventListener('keydown', unlock, true);
+    function label(b) { b.textContent = on ? '♪ 음악 켬' : '♪ 음악 끔'; b.classList.toggle('off', !on); }
+    function toggle(ev) {
+      if (ev) ev.stopPropagation();
+      on = !on;
+      try { localStorage.setItem('cv_bgm', on ? 'on' : 'off'); } catch (e) {}
+      if (on) { unlocked = true; refresh(); } else { stopCur(300); curKey = null; }
+      btns.forEach(b => { if (b.isConnected) label(b); else btns.delete(b); });
+    }
+    function button() {
+      const b = h('button', { class: 'sound-btn', title: '배경음악 켜기/끄기', onclick: toggle });
+      label(b); btns.add(b); return b;
+    }
+    return { play, button };
+  })();
+
+  /* ---------------------------------------------------- 공통 무대 */
+  let stage, bgWrap;
+  function newStage(bgFile) {
+    app.innerHTML = '';
+    stage = h('div', { class: 'stage' });
+    bgWrap = h('div', { class: 'bgwrap' }, pic(bgFile || 'bg_title', '', 'bg'));
+    stage.append(bgWrap, BGM.button());
+    app.append(stage);
+    return stage;
+  }
+  function setBg(file) { bgWrap.innerHTML = ''; bgWrap.append(pic(file, '', 'bg')); }
+
+  /* =========================================================
+     1. 타이틀
+     ========================================================= */
+  function titleScreen() {
+    newStage('bg_title');
+    BGM.play('title');
+    stage.append(h('div', { class: 'title-wrap' },
+      h('div', { class: 'logo' }, '상담실의 판결'),
+      h('div', { class: 'logo-sub' }, '겨울방학 상담 시뮬레이션'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn gold big', onclick: coachScreen }, '시작하기'),
+        h('button', { class: 'btn ghost big', onclick: recordsScreen }, '기록 보기')
+      ),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '🏆 랭킹'),
+        h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '📝 게시판')
+      )
+    ), h('div', { class: 'credit' }, '상상진학연구소 · 코치 연수용'));
+  }
+
+  /* =========================================================
+     2. 코치 선택 (남/여, 이름)
+     ========================================================= */
+  function coachScreen() {
+    newStage('bg_title');
+    const panel = h('div', { class: 'panel' });
+    const nameInput = h('input', { class: 'text', maxlength: 8, placeholder: COM.coaches[P.gender].name, value: P.coachName });
+    const cards = h('div', { class: 'coach-cards' });
+    const teacherInput = h('input', { class: 'text', maxlength: 10, placeholder: '예: 김지운', value: P.teacherName });
+    const teacherWarn = h('p', { class: 'warn-line hidden' }, '랭킹과 기록에 쓸 내 이름을 적어 주세요.');
+
+    function drawCards() {
+      cards.innerHTML = '';
+      for (const g of ['f', 'm']) {
+        const c = COM.coaches[g];
+        cards.append(h('button', {
+          class: 'coach-card' + (P.gender === g ? ' on' : ''),
+          onclick: () => { P.gender = g; nameInput.placeholder = c.name; drawCards(); }
+        },
+          pic(`coach_${g}_normal`, `${g === 'f' ? '여자' : '남자'} 코치\ncoach_${g}_normal.png`, 'portrait'),
+          h('b', null, `${c.name} 코치 (${g === 'f' ? '여' : '남'})`),
+          h('small', null, c.desc)
+        ));
+      }
+    }
+    drawCards();
+
+    panel.append(
+      h('h2', null, '내 코치 고르기'),
+      h('p', null, '상담을 진행할 코치를 고르고, 기록에 남길 내 이름을 적어 주세요.'),
+      cards,
+      h('div', { class: 'row', style: 'justify-content:center' },
+        h('b', null, '코치 이름'), nameInput,
+        h('small', null, '(게임 속 이름 · 비워 두면 기본 이름)')
+      ),
+      h('div', { class: 'row', style: 'justify-content:center' },
+        h('b', null, '내 이름'), teacherInput,
+        h('small', null, '(실명 · 랭킹과 게시판엔 김*운처럼 가려져요)')
+      ),
+      teacherWarn,
+      h('div', { class: 'row', style: 'justify-content:center;margin-top:1em' },
+        h('button', { class: 'btn ghost', onclick: titleScreen }, '처음으로'),
+        h('button', {
+          class: 'btn gold', onclick: () => {
+            P.coachName = nameInput.value.trim();
+            P.teacherName = teacherInput.value.trim();
+            if (!P.teacherName) { teacherWarn.classList.remove('hidden'); teacherInput.focus(); return; }
+            store.set('counsel-profile', P);
+            caseScreen();
+          }
+        }, '다음: 케이스 고르기')
+      )
+    );
+    stage.append(panel);
+  }
+
+  /* =========================================================
+     3. 케이스 선택
+     ========================================================= */
+  function caseScreen() {
+    newStage('bg_title');
+    const panel = h('div', { class: 'panel' });
+
+    function chips(obj, key, labelFn) {
+      const wrap = h('div', { class: 'row' });
+      for (const [k, v] of Object.entries(obj)) {
+        wrap.append(h('button', {
+          class: 'chip' + (P[key] === k ? ' on' : ''),
+          onclick: () => { P[key] = k; draw(); }
+        }, ...labelFn(k, v)));
+      }
+      return wrap;
+    }
+
+    function matrix() {
+      const t = h('table', { class: 'matrix' });
+      const head = h('tr', null, h('th'));
+      for (const [k, p] of Object.entries(COM.parents)) head.append(h('th', null, `${k} ${p.type}`));
+      t.append(head);
+      for (const r of Object.keys(COM.results)) {
+        const tr = h('tr', null, h('th', null, r, h('small', null, COM.results[r])));
+        for (const pk of Object.keys(COM.parents)) {
+          const ep = EPS[epKey(r, pk)];
+          const on = P.result === r && P.parent === pk && !(P.random && P.difficulty === 'hard');
+          tr.append(h('td', null, h('button', {
+            class: on ? 'on' : '', disabled: !ep,
+            onclick: () => { P.result = r; P.parent = pk; P.random = false; draw(); }
+          }, ep ? `제${ep.no}화` : '준비 중', ep ? h('small', null, ep.title) : null)));
+        }
+        t.append(tr);
+      }
+      return t;
+    }
+
+    const nameInput = h('input', { class: 'text', maxlength: 6, value: P.studentName });
+    nameInput.addEventListener('input', () => { P.studentName = nameInput.value.trim() || '민준'; });
+
+    function draw() {
+      panel.innerHTML = '';
+      const ready = !!EPS[epKey(P.result, P.parent)];
+      panel.append(
+        h('h2', null, '케이스 고르기'),
+        h('div', { class: 'case-grid' },
+          h('div', null,
+            h('div', { class: 'row' }, h('b', { style: 'font-size:.95em;color:#1b2340' }, '학생 이름'), nameInput),
+            h('h3', null, '학생 수준'), chips(COM.levels, 'level', (k, v) => [v.label]),
+            h('h3', null, '학생 성향'), chips(COM.styles, 'style', (k, v) => [v.label, h('small', null, v.axis)]),
+            h('h3', null, '새 학년'), chips(COM.grades, 'grade', (k, v) => [v.label]),
+            h('h3', null, '난이도'), chips(COM.difficulties, 'difficulty', (k, v) => [v.label]),
+            h('p', { style: 'font-size:.75em;color:#555' },
+              P.difficulty === 'casual' ? '신뢰 5칸에서 시작, 선배 힌트 무제한, 돌발 이벤트 없음'
+                : P.difficulty === 'normal' ? '신뢰 4칸에서 시작, 힌트 2회, 돌발 이벤트 1회'
+                  : '신뢰 3칸에서 시작, 힌트 없음, 돌발 이벤트 2회. "오늘의 상담(무작위)"으로 시작하면 학부모 유형도 비공개')
+          ),
+          h('div', null,
+            h('h3', null, '시험결과 × 학부모 유형'),
+            matrix(),
+            (P.random && P.difficulty === 'hard') ? h('p', { style: 'font-size:.8em;font-weight:700;color:#9b2f3c' }, '무작위 케이스 · 학부모 유형 비공개 (블라인드 상담)') : null,
+            h('p', { style: 'font-size:.75em;color:#555' }, '"준비 중" 칸은 대본을 추가하면 열립니다. (js/episodes.js)')
+          )
+        ),
+        h('div', { class: 'row', style: 'margin-top:1em' },
+          h('button', { class: 'btn ghost', onclick: coachScreen }, '이전'),
+          h('div', { class: 'spacer' }),
+          h('button', {
+            class: 'btn ghost', onclick: () => {
+              const keys = Object.keys(EPS);
+              const k = keys[Math.floor(Math.random() * keys.length)];
+              [P.result, P.parent] = [EPS[k].result, EPS[k].parent];
+              P.level = shuffle(Object.keys(COM.levels))[0];
+              P.style = shuffle(Object.keys(COM.styles))[0];
+              P.grade = shuffle(Object.keys(COM.grades))[0];
+              P.random = true;
+              draw();
+            }
+          }, '오늘의 상담 (무작위)'),
+          h('button', {
+            class: 'btn gold big', disabled: !ready, onclick: () => {
+              P.studentName = nameInput.value.trim() || '민준';
+              store.set('counsel-profile', P);
+              startGame();
+            }
+          }, '상담 시작')
+        )
+      );
+    }
+    draw();
+    stage.append(panel);
+  }
+
+  /* =========================================================
+     4. 플레이 무대 (비주얼노벨 화면)
+     ========================================================= */
+  const UI = {};
+  let typing = null;       // { finish() }
+  let advance = null;      // 대사 넘기기 resolver
+  let actionResolve = null;
+
+  function buildPlayStage(bgFile) {
+    newStage(bgFile);
+    stage.classList.add('play');
+    UI.dim = h('div', { class: 'dim' });
+    UI.standing = h('div', { class: 'standing hidden' });
+    UI.pop = h('div', { class: 'ev-pop' });
+    UI.banner = h('div', { class: 'banner' }, '');
+    UI.gauge = h('div', { class: 'gauge' });
+    UI.fileBtn = h('button', { class: 'file-btn', onclick: () => { if (actionResolve) actionResolve({ type: 'file' }); else openFile('view'); } }, '상담 파일');
+    UI.top = h('div', { class: 'topbar' },
+      h('button', { class: 'menu-btn', title: '처음으로', onclick: confirmQuit }, '메뉴'),
+      UI.banner, UI.gauge, UI.fileBtn);
+    UI.nametag = h('div', { class: 'nametag' });
+    UI.text = h('div', { class: 'text' });
+    UI.next = h('div', { class: 'next' }, '▼');
+    UI.dialog = h('div', { class: 'dialog wide', onclick: onDialogClick }, UI.nametag, UI.text, UI.next);
+    UI.actions = h('div', { class: 'actions hidden' });
+    UI.layer = h('div', { class: 'layer' });
+    stage.append(UI.dim, UI.standing, UI.pop, UI.top, UI.dialog, UI.actions, UI.layer);
+    drawGauge();
+  }
+
+  function onDialogClick() {
+    if (typing) { typing.finish(); return; }
+    if (advance) { const r = advance; advance = null; r(); }
+  }
+  document.addEventListener('keydown', e => {
+    if (!stage || !UI.dialog || !stage.contains(UI.dialog)) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDialogClick(); }
+    if (actionResolve) {
+      const k = e.key.toLowerCase();
+      if (k === 'q') actionResolve({ type: 'press' });
+      if (k === 'e') actionResolve({ type: 'present' });
+      if (e.key === 'ArrowLeft') actionResolve({ type: 'prev' });
+      if (e.key === 'ArrowRight') actionResolve({ type: 'next' });
+    }
+  });
+
+  function drawGauge(dir) {
+    UI.gauge.innerHTML = '';
+    for (let i = 0; i < 10; i++) {
+      const f = clamp(S.trust - i, 0, 1);
+      UI.gauge.append(h('div', { class: 'seg' }, h('i', { style: `width:${f * 100}%` })));
+    }
+    UI.gauge.append(h('span', { class: 'label' }, `신뢰 ${S.trust} / 10`));
+    UI.gauge.classList.remove('up', 'down');
+    if (dir) { void UI.gauge.offsetWidth; UI.gauge.classList.add(dir); setTimeout(() => UI.gauge.classList.remove(dir), 700); }
+  }
+
+  function moodMusic() {
+    if (S.phase === 'testimony') BGM.play(S.trust <= 2 ? 'crisis' : 'testimony');
+  }
+
+  function changeTrust(d, label) {
+    if (!d) return;
+    S.trust = clamp(Math.round((S.trust + d) * 2) / 2, 0, 10);
+    S.timeline.push({ label, trust: S.trust });
+    drawGauge(d > 0 ? 'up' : 'down');
+    moodMusic();
+    toast(`${d > 0 ? '신뢰 +' + d : '신뢰 ' + d} · ${label}`);
+  }
+
+  function toast(msg) {
+    const t = h('div', { class: 'toast' }, msg);
+    stage.append(t);
+    setTimeout(() => t.remove(), 1900);
+  }
+
+  const exprLabel = { normal: '기본', doubt: '의심', surprise: '놀람', angry: '화남', sincere: '진심' };
+  function setParent(expr) {
+    const p = parentOf();
+    const shown = (S.blind && S.typeGuessRight === null) ? '???형' : p.type;
+    UI.standing.innerHTML = '';
+    UI.standing.append(pic(`${p.img}_${expr || 'normal'}`, `${p.name}\n(${shown} · ${exprLabel[expr || 'normal']})\n${p.img}_${expr || 'normal'}.png`));
+    UI.standing.classList.remove('hidden', 'bump');
+    void UI.standing.offsetWidth;
+    if (expr === 'surprise' || expr === 'angry') UI.standing.classList.add('bump');
+  }
+
+  function showEvidence(id) {
+    const ev = COM.evidence[id];
+    UI.pop.innerHTML = '';
+    UI.pop.append(pic(`ev_${id}`, `${ev.name}\nev_${id}.png`, 'ev-img'), h('b', null, ev.name), h('p', null, fill(S.ep.evidenceDetail[id] || '')));
+    UI.pop.classList.add('on');
+  }
+  const hideEvidence = () => UI.pop.classList.remove('on');
+
+  /* 대사 한 줄 출력 → 클릭하면 다음 */
+  function say(who, text, opts = {}) {
+    text = fill(text);
+    UI.nametag.className = 'nametag';
+    UI.nametag.innerHTML = '';
+    UI.text.className = 'text';
+    if (who === 'parent') {
+      UI.nametag.classList.add('on');
+      UI.nametag.append(parentOf().name);
+      if (opts.expr) setParent(opts.expr);
+    } else if (who === 'coach') {
+      UI.nametag.classList.add('on', 'coach');
+      UI.nametag.append(pic(`coach_${P.gender}_normal`, '코치', 'avatar'), coachName() + ' 코치');
+    } else if (who === 'mentor') {
+      UI.nametag.classList.add('on', 'mentor');
+      UI.nametag.append(pic('mentor_normal', '선배', 'avatar'), COM.mentor.name + ' 선배');
+    } else if (who === 'student') {
+      UI.nametag.classList.add('on', 'student');
+      UI.nametag.append(pic('student_normal', '학생', 'avatar'), P.studentName);
+    } else {
+      UI.text.classList.add('narr');
+    }
+    UI.next.style.display = 'none';
+    UI.text.textContent = '';
+    return new Promise(resolve => {
+      let i = 0, done = false;
+      const timer = setInterval(() => {
+        i++;
+        UI.text.textContent = text.slice(0, i);
+        if (i >= text.length) finish();
+      }, SPEED);
+      function finish() {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        UI.text.textContent = text;
+        typing = null;
+        UI.next.style.display = '';
+        advance = resolve;
+      }
+      typing = { finish };
+    });
+  }
+
+  /* 선택지 */
+  function choose(prompt, options) {
+    return new Promise(resolve => {
+      const box = h('div', { class: 'choice-box' }, prompt ? h('div', { class: 'prompt' }, fill(prompt)) : null);
+      const ov = h('div', { class: 'overlay shade' }, box);
+      options.forEach((o, i) => box.append(h('button', { onclick: () => { ov.remove(); resolve(i); } }, fill(o))));
+      UI.layer.append(ov);
+    });
+  }
+
+  async function titleCard(small, big, ms = 1300) {
+    const ov = h('div', { class: 'overlay' }, h('div', { class: 'title-card' }, h('small', null, small), big));
+    UI.layer.append(ov);
+    await sleep(ms);
+    ov.remove();
+  }
+
+  async function cutin() {
+    const text = `자료 있습니다, ${parentOf().title}!`;
+    const ov = h('div', { class: 'overlay' }, h('div', { class: 'cutin' }, pic(`coach_${P.gender}_confident`, '코치 컷인', ''), h('b', null, text)));
+    UI.layer.append(ov);
+    await sleep(1000);
+    ov.remove();
+  }
+
+  async function stamp(kind, label) {
+    const ov = h('div', { class: 'overlay shade' }, h('div', { class: 'stamp ' + kind }, label));
+    UI.layer.append(ov);
+    await sleep(1400);
+    ov.remove();
+  }
+
+  async function confirmQuit() {
+    const i = await choose('상담을 그만두고 처음으로 돌아갈까요? (기록은 남지 않습니다)', ['계속하기', '처음으로']);
+    if (i === 1) { S = null; titleScreen(); }
+  }
+
+  /* 상담 파일 열기: mode 'view' | 'present' */
+  function openFile(mode) {
+    return new Promise(resolve => {
+      const box = h('div', { class: 'file-box' });
+      const ov = h('div', { class: 'overlay shade' }, box);
+      const close = v => { ov.remove(); resolve(v); };
+      box.append(h('div', { class: 'row' },
+        h('h3', null, mode === 'present' ? '어떤 자료를 제시할까?' : '상담 파일'),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn ghost', onclick: () => close(null) }, '닫기')));
+
+      const list = h('div', { class: 'ev-list' });
+      const all = [...S.packed];
+      if (mode === 'present') for (const id of COM.prepPool) if (!all.includes(id)) all.push(id);
+      for (const id of all) {
+        const ev = COM.evidence[id];
+        const packed = S.packed.includes(id);
+        list.append(h('button', {
+          class: 'ev-card' + (mode === 'present' ? ' pick' : '') + (packed ? '' : ' off'),
+          onclick: mode === 'present' ? () => close(id) : null
+        },
+          pic(`ev_${id}`, ev.short, 'ev-img'),
+          h('b', null, ev.name),
+          packed ? fill(S.ep.evidenceDetail[id] || '') : '챙겨 오지 않은 자료 · 휴대폰에서 찾기 (신뢰 −1)'
+        ));
+      }
+      box.append(list);
+
+      box.append(h('h4', null, `키워드 카드 (${S.keywords.size})`));
+      box.append(S.keywords.size
+        ? h('div', { class: 'kw-list' }, [...S.keywords].map(k => h('span', { class: 'kw' }, k)))
+        : h('p', { style: 'font-size:.75em' }, '아직 없음. 질문하기와 자료 제시로 모읍니다.'));
+      if (S.memos.length) {
+        box.append(h('h4', null, '진단 메모'));
+        for (const m of S.memos) box.append(h('div', { class: 'memo' }, fill(m)));
+      }
+      UI.layer.append(ov);
+    });
+  }
+
+  function addKeywords(list) {
+    for (const k of list || []) {
+      const kk = fill(k);
+      if (!S.keywords.has(kk)) { S.keywords.add(kk); toast('키워드 카드 획득: ' + kk); }
+    }
+  }
+
+  function recordNg(label, text, phase) {
+    S.ngs.push({ label, text: fill(text), phase });
+  }
+
+  /* =========================================================
+     5. 게임 진행
+     ========================================================= */
+  async function startGame() {
+    newRun();
+    buildPlayStage('bg_desk');
+    try {
+      await prepPhase();
+      await openingPhase();
+      while (true) {
+        const ok = await testimonyPhase();
+        if (ok) break;
+        const again = await gameOver();
+        if (!again) { titleScreen(); return; }
+        resetTestimony();
+      }
+      await finalPhase();
+      await roadmapPhase();
+      const verdict = await verdictPhase();
+      reportScreen(verdict);
+    } catch (err) {
+      if (err && err.message === 'quit') return;
+      console.error(err);
+    }
+  }
+
+  /* --- 준비 파트 */
+  async function prepPhase() {
+    S.phase = 'prep';
+    BGM.play('prep');
+    UI.banner.textContent = '상담 전날 밤';
+    await titleCard(`제${S.ep.no}화`, S.ep.title, 1500);
+    await say('narration', S.ep.summary);
+    await say('mentor', `${coachName()}, 내일 ${parentOf().name} 상담이지? 가져갈 자료는 딱 ${COM.prepLimit}개만 골라. 상담 파일이 무거우면 말이 흐려져.`);
+
+    // 자료 고르기
+    await new Promise(resolve => {
+      const box = h('div', { class: 'prep-box' });
+      const ov = h('div', { class: 'overlay shade' }, box);
+      const detail = h('div', { class: 'prep-detail' }, '자료를 누르면 내용이 보이고, 상담 파일에 넣거나 뺄 수 있습니다.');
+      const list = h('div', { class: 'ev-list' });
+      const done = h('button', { class: 'btn gold', disabled: true, onclick: () => { ov.remove(); resolve(); } }, '챙기기 완료');
+      const count = h('b', null, '');
+      function draw() {
+        list.innerHTML = '';
+        for (const id of COM.prepPool) {
+          const ev = COM.evidence[id];
+          const on = S.packed.includes(id);
+          list.append(h('button', {
+            class: 'ev-card pick' + (on ? ' on' : ''),
+            onclick: () => {
+              if (on) S.packed = S.packed.filter(x => x !== id);
+              else if (S.packed.length < COM.prepLimit) S.packed.push(id);
+              detail.textContent = `${ev.name}: ${fill(S.ep.evidenceDetail[id])}`;
+              draw();
+            }
+          }, pic(`ev_${id}`, ev.short, 'ev-img'), h('b', null, (on ? '✔ ' : '') + ev.name)));
+        }
+        count.textContent = `${S.packed.length} / ${COM.prepLimit}`;
+        done.disabled = S.packed.length === 0;
+      }
+      draw();
+      box.append(h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, '상담 파일에 넣을 자료'), h('div', { class: 'spacer' }), count), list, detail,
+        h('div', { class: 'row' }, h('small', null, '로드맵 초안과 학부모 문자 기록은 항상 들어 있습니다.'), h('div', { class: 'spacer' }), done));
+      UI.layer.append(ov);
+    });
+    S.packed.push(...COM.alwaysPacked);
+
+    // 3축 자가진단 O/X
+    await say('mentor', '좋아. 이제 상담 전에 스스로 점검해 보자. 맞힌 건 진단 메모로 파일에 넣어 둘게.');
+    await new Promise(resolve => {
+      const box = h('div', { class: 'prep-box' });
+      const ov = h('div', { class: 'overlay shade' }, box);
+      const answers = S.ep.quiz.map(() => null);
+      const items = [];
+      const ok = h('button', { class: 'btn gold', disabled: true }, '채점하기');
+      box.append(h('h3', { style: 'margin:0 0 .4em' }, '상담 전 자가진단 (O / X)'));
+      box.append(h('p', { style: 'font-size:.75em;margin:0 0 .4em' }, '챙긴 자료: ' + S.packed.filter(x => COM.prepPool.includes(x)).map(x => `${COM.evidence[x].short} — ${fill(S.ep.evidenceDetail[x])}`).join(' / ')));
+      S.ep.quiz.forEach((q, i) => {
+        const bO = h('button', null, 'O'), bX = h('button', null, 'X');
+        const row = h('div', { class: 'quiz-item' }, h('span', null, fill(q.q)), bO, bX);
+        const pick = v => { answers[i] = v; bO.classList.toggle('on', v === true); bX.classList.toggle('on', v === false); ok.disabled = answers.includes(null); };
+        bO.onclick = () => pick(true); bX.onclick = () => pick(false);
+        items.push(row); box.append(row);
+      });
+      ok.onclick = async () => {
+        ok.disabled = true;
+        S.ep.quiz.forEach((q, i) => {
+          const right = answers[i] === q.a;
+          items[i].classList.add(right ? 'right' : 'wrong');
+          if (right) S.memos.push(q.memo);
+        });
+        await sleep(1300);
+        ov.remove(); resolve();
+      };
+      box.append(h('div', { class: 'row', style: 'justify-content:flex-end' }, ok));
+      UI.layer.append(ov);
+    });
+    await say('mentor', S.memos.length === S.ep.quiz.length ? '완벽해. 내일은 자료가 말하게 하면 돼.' : `메모 ${S.memos.length}개를 챙겼어. 상담 파일에서 언제든 다시 볼 수 있어.`);
+  }
+
+  /* --- 오프닝 */
+  async function openingPhase() {
+    setBg('bg_office');
+    S.phase = 'testimony';
+    moodMusic();
+    UI.banner.textContent = S.ep.banner;
+    setParent('normal');
+    await say('narration', '다음 날, 상담실.');
+    const o = S.ep.opening;
+    await say('parent', o.line, { expr: o.expr });
+    const i = await choose(`${coachName()} 코치의 첫마디는?`, o.choices.map(c => c.text));
+    const c = o.choices[i];
+    await say('coach', c.text);
+    S.openingBest = !!c.best;
+    if (c.ng) recordNg(c.ng, c.text, '오프닝');
+    changeTrust(c.trust, c.ng ? '오프닝: ' + c.ng : '오프닝');
+    await say('parent', c.reply, { expr: c.expr });
+  }
+
+  /* --- 증언과 추궁 */
+  function resetTestimony() {
+    S.trust = S.start;
+    S.solved = {}; S.pressed = {};
+    S.keywords = new Set(S.keywordsAtTestimony);
+    S.eventsRun = 0; S.eventsBest = 0; S.missingHinted = false;
+    S.retries++;
+    S.timeline.push({ label: '다시 시작', trust: S.trust });
+    drawGauge();
+  }
+
+  function setActions(on) {
+    UI.actions.innerHTML = '';
+    UI.dialog.classList.toggle('wide', !on);
+    UI.actions.classList.toggle('hidden', !on);
+    if (!on) return;
+    const act = type => () => { if (actionResolve) actionResolve({ type }); };
+    UI.actions.append(
+      h('button', { onclick: act('press') }, '질문하기', h('small', null, 'Q')),
+      h('button', { class: 'present', onclick: act('present') }, '자료 제시', h('small', null, 'E')),
+      h('button', { class: 'hint', onclick: act('hint') }, `선배 힌트 ${S.diff.hints > 50 ? '∞' : S.hintsLeft}`)
+    );
+  }
+
+  function showLine() {
+    const lines = S.ep.testimony.lines;
+    const line = lines[S.lineIdx];
+    UI.nametag.className = 'nametag on';
+    UI.nametag.textContent = parentOf().name;
+    UI.text.className = 'text';
+    UI.text.innerHTML = '';
+    UI.next.style.display = 'none';
+    const dots = h('div', { class: 'dots' }, lines.map((l, i) => h('i', { class: (i === S.lineIdx ? 'cur ' : '') + (S.solved[l.id] ? 'solved' : '') })));
+    UI.text.append(
+      h('div', { class: 'tlabel' }, `증언 ${S.lineIdx + 1} / ${lines.length} — ${S.ep.testimony.title}`),
+      `“${fill(line.text)}”`,
+      h('div', { class: 'tnav' },
+        h('button', { onclick: e => { e.stopPropagation(); if (actionResolve) actionResolve({ type: 'prev' }); } }, '◀ 이전 문장'),
+        dots,
+        h('button', { onclick: e => { e.stopPropagation(); if (actionResolve) actionResolve({ type: 'next' }); } }, '다음 문장 ▶'))
+    );
+    return line;
+  }
+
+  const waitAction = () => new Promise(r => { actionResolve = v => { actionResolve = null; r(v); }; });
+
+  async function testimonyPhase() {
+    S.phase = 'testimony';
+    moodMusic();
+    S.keywordsAtTestimony = [...S.keywords];
+    await titleCard('증언', `「${S.ep.testimony.title}」`);
+    setParent('normal');
+    const lines = S.ep.testimony.lines;
+    S.lineIdx = 0;
+
+    while (true) {
+      setActions(true);
+      const line = showLine();
+      const a = await waitAction();
+      if (a.type === 'prev') { S.lineIdx = (S.lineIdx - 1 + lines.length) % lines.length; continue; }
+      if (a.type === 'next') { S.lineIdx = (S.lineIdx + 1) % lines.length; continue; }
+      setActions(false);
+
+      if (a.type === 'file') { await openFile('view'); continue; }
+      if (a.type === 'hint') { await giveHint(line); continue; }
+
+      const solvedBefore = Object.keys(S.solved).length;
+      if (a.type === 'press') await doPress(line);
+      if (a.type === 'present') {
+        const ev = await openFile('present');
+        if (!ev) continue;
+        await doPresent(line, ev);
+      }
+      if (S.trust <= 0) return false;
+
+      const solvedNow = Object.keys(S.solved).length;
+      if (solvedNow > solvedBefore) {
+        // 돌발 이벤트
+        if (S.diff.events >= 1 && S.eventsRun === 0 && S.ep.event) { await runEvent(S.ep.event); if (S.trust <= 0) return false; }
+        else if (S.diff.events >= 2 && S.eventsRun === 1 && solvedNow >= 2) { await runEvent(COM.hardEvent); if (S.trust <= 0) return false; }
+      }
+
+      const reqDone = S.ep.required.every(id => S.solved[id]);
+      if (reqDone) {
+        if (S.keywords.has(fill(S.ep.final.answer))) {
+          setActions(false);
+          await say('mentor', '좋아, 증언은 다 풀렸어. 이제 결정적 한 마디를 할 차례야.');
+          return true;
+        }
+        if (!S.missingHinted) { S.missingHinted = true; await say('mentor', S.ep.final.missingHint); }
+      }
+    }
+  }
+
+  async function giveHint(line) {
+    const reqDone = S.ep.required.every(id => S.solved[id]);
+    if (S.diff.hints <= 0) { await say('mentor', '이번엔 힌트 없이 해 보자. 네 상담이니까.'); return; }
+    if (S.hintsLeft <= 0) { await say('mentor', '힌트는 다 썼어. 상담 파일을 다시 열어 봐.'); return; }
+    if (S.diff.hints < 50) S.hintsLeft--;
+    S.hintsUsed++;
+    await say('mentor', reqDone && !S.keywords.has(fill(S.ep.final.answer)) ? S.ep.final.missingHint : (S.solved[line.id] ? '이 문장은 이미 풀었어. 다른 문장을 보자.' : line.hint));
+  }
+
+  async function doPress(line) {
+    const pr = line.press;
+    await say('coach', pr && pr.question ? pr.question : '그 말씀, 조금 더 여쭤 봐도 될까요?');
+    if (!pr) { await say('parent', COM.parentNoPress[S.ep.parent], { expr: 'doubt' }); return; }
+    if (S.pressed[line.id]) { await say('parent', '아까 말씀드렸잖아요.', { expr: 'doubt' }); return; }
+    S.pressed[line.id] = true;
+    await say('parent', pr.reply, { expr: pr.expr });
+    addKeywords(pr.keywords);
+  }
+
+  async function doPresent(line, id) {
+    if (!S.packed.includes(id)) {
+      await say('coach', '잠시만요, 휴대폰에 받아 둔 자료가 있습니다…');
+      S.packed.push(id);
+      changeTrust(-1, '자료를 못 챙겨 옴');
+      if (S.trust <= 0) return;
+    }
+    const entry = line.present && line.present[id];
+    const neutral = line.neutral && line.neutral[id];
+    showEvidence(id);
+
+    if (entry) {
+      if (entry.trust > 0 || entry.followUp) await cutin();
+      if (entry.followUp) {
+        if (entry.coach) await say('coach', entry.coach);
+        const i = await choose('이 자료로 무엇을 말할까?', entry.followUp.map(f => f.text));
+        const f = entry.followUp[i];
+        await say('coach', f.text);
+        await applyOutcome(line, f);
+      } else {
+        await say('coach', entry.coach || '이 자료를 봐 주시겠어요?');
+        await applyOutcome(line, entry);
+      }
+    } else if (neutral) {
+      await say('coach', '이 자료를 보시면…');
+      await say('parent', neutral, { expr: 'normal' });
+    } else {
+      await say('coach', '이 자료를 보시면…');
+      S.wrongPresents++;
+      changeTrust(-S.diff.penalty, '엉뚱한 자료 제시');
+      await say('parent', COM.parentWrong[S.ep.parent], { expr: 'doubt' });
+    }
+    hideEvidence();
+  }
+
+  async function applyOutcome(line, o) {
+    if (o.ng) { recordNg(o.ng, o.text || o.coach || '', '증언'); S.traps++; }
+    changeTrust(o.trust, o.ng ? o.ng : (o.solve ? '오해가 풀림' : '자료 제시'));
+    if (S.trust <= 0) return;
+    await say('parent', o.reply, { expr: o.expr });
+    if (o.mentor) await say('mentor', o.mentor);
+    if (o.solve) S.solved[line.id] = true;
+    addKeywords(o.keywords);
+  }
+
+  async function runEvent(ev) {
+    S.eventsRun++;
+    setActions(false);
+    BGM.play('crisis');
+    await titleCard('돌발', '상황 발생!', 900);
+    await say(ev.speaker, ev.line, { expr: ev.expr });
+    const i = await choose('어떻게 대응할까?', ev.choices.map(c => c.text));
+    const c = ev.choices[i];
+    await say('coach', c.text);
+    if (c.best) S.eventsBest++;
+    if (c.ng) recordNg(c.ng, c.text, '돌발 이벤트');
+    changeTrust(c.trust, c.ng ? '돌발: ' + c.ng : '돌발 대응');
+    if (S.trust <= 0) return;
+    await say(c.speaker || ev.speaker, c.reply, { expr: c.expr });
+    moodMusic();
+  }
+
+  async function gameOver() {
+    S.phase = 'over';
+    BGM.play('sincere');
+    setActions(false);
+    hideEvidence();
+    setParent('angry');
+    await say('parent', '이번 방학은 좀 쉬겠습니다.', { expr: 'angry' });
+    await stamp('fail', '휴회 통보');
+    await say('mentor', '괜찮아, 아직 연습이야. 어디서 신뢰가 깎였는지 떠올려 보고 다시 해 보자.');
+    const i = await choose(null, ['증언부터 다시 하기', '처음으로']);
+    return i === 0;
+  }
+
+  /* --- 결정적 한 마디 */
+  async function finalPhase() {
+    S.phase = 'final';
+    BGM.play('sincere');
+    UI.dim.classList.add('on');
+    await titleCard('클라이맥스', '결정적 한 마디');
+    const p = parentOf();
+
+    if (S.blind) {
+      const types = Object.entries(COM.parents).map(([k, v]) => `${k} ${v.type}`);
+      const i = await choose(`${p.title}의 유형은 무엇일까?`, types);
+      S.typeGuessRight = Object.keys(COM.parents)[i] === S.ep.parent;
+      await say('mentor', S.typeGuessRight ? `맞아, ${p.type}이야. 잘 봤어.` : `아쉽다. ${p.title}은 ${p.type}이셨어.`);
+      if (S.typeGuessRight) changeTrust(1, '유형 판정 성공');
+      setParent('normal');
+    }
+
+    const answer = fill(S.ep.final.answer);
+    let options = shuffle([...S.keywords]);
+    for (let tries = 1; tries <= 2; tries++) {
+      const i = await choose(S.ep.final.prompt, options.map(k => `“${k}”`));
+      const pickKw = options[i];
+      await say('coach', `${p.title}이 정말 걱정하시는 건… “${pickKw}” 아니신가요?`);
+      if (pickKw === answer) {
+        S.finalTries = tries;
+        await cutin();
+        changeTrust(tries === 1 ? 2 : 1, '진짜 걱정을 짚음');
+        await say('parent', S.ep.final.reveal, { expr: 'sincere' });
+        UI.dim.classList.remove('on');
+        return;
+      }
+      changeTrust(-1, '걱정을 잘못 짚음');
+      await say('parent', S.ep.final.wrongReply, { expr: 'doubt' });
+      options = options.filter(k => k !== pickKw);
+      if (S.trust <= 0) S.trust = 0.5; // 클라이맥스에서는 게임 오버 없이 진행
+    }
+    S.finalTries = 3;
+    await say('mentor', `${p.title}의 진짜 걱정은 “${answer}”이었어. 다음엔 그 문장에서 한 번 더 여쭤 봐.`);
+    await say('parent', S.ep.final.reveal, { expr: 'sincere' });
+    UI.dim.classList.remove('on');
+  }
+
+  /* --- 로드맵 빈칸 */
+  async function roadmapPhase() {
+    S.phase = 'roadmap';
+    BGM.play('ending');
+    await say('mentor', '이제 오늘 들은 걸로 겨울방학 로드맵을 브리핑하자. 빈칸을 채워.');
+    const rm = S.ep.roadmap;
+    const answers = {};
+    for (const [k, v] of Object.entries(rm.blanks)) answers[k] = fill(v);
+    const otherStyles = Object.entries(COM.styles).filter(([k]) => k !== P.style);
+    let pool = [...Object.values(answers), ...rm.distractors.map(fill),
+      ...shuffle(otherStyles).slice(0, 2).map(([, v]) => v.plan),
+      ...shuffle(otherStyles).slice(0, 1).map(([, v]) => v.label)];
+    if (Object.values(rm.blanks).includes('{subjects}')) pool.push(...Object.entries(COM.levels).filter(([k]) => k !== P.level).map(([, v]) => v.subjects));
+    pool = shuffle([...new Set(pool)]);
+
+    const parts = rm.template.split(/\[\[(b\d+)\]\]/);
+    const filled = {};
+    let selected = null;
+
+    await new Promise(resolve => {
+      const box = h('div', { class: 'road-box' });
+      const ov = h('div', { class: 'overlay shade' }, box);
+      const textEl = h('div', { class: 'road-text' });
+      const poolEl = h('div', { class: 'pool' });
+      const submit = h('button', { class: 'btn gold', disabled: true }, '브리핑 확정');
+      let checked = false;
+
+      function draw() {
+        textEl.innerHTML = '';
+        parts.forEach((part, i) => {
+          if (i % 2 === 0) { textEl.append(fill(part)); return; }
+          const key = part;
+          const val = filled[key];
+          let cls = 'blank' + (selected === key ? ' sel' : '');
+          if (checked) cls += val === answers[key] ? ' right' : ' wrong';
+          const b = h('button', {
+            class: cls, onclick: () => {
+              if (checked) return;
+              if (val) { delete filled[key]; selected = key; } else selected = key;
+              draw();
+            }
+          }, val || '　　　　');
+          if (checked && val !== answers[key]) b.append(h('span', { class: 'fix' }, '정답: ' + answers[key]));
+          textEl.append(b);
+        });
+        poolEl.innerHTML = '';
+        const used = new Set(Object.values(filled));
+        for (const card of pool) {
+          poolEl.append(h('button', {
+            class: (used.has(card) ? 'used' : '') + (S.keywords.has(card) ? ' collected' : ''),
+            disabled: used.has(card) || checked,
+            onclick: () => {
+              let target = selected && !filled[selected] ? selected : Object.keys(answers).find(k => !filled[k]);
+              if (!target) return;
+              filled[target] = card;
+              selected = Object.keys(answers).find(k => !filled[k]) || null;
+              draw();
+            }
+          }, card));
+        }
+        submit.disabled = checked ? false : Object.keys(answers).some(k => !filled[k]);
+      }
+
+      submit.onclick = () => {
+        if (!checked) {
+          checked = true;
+          S.roadTotal = Object.keys(answers).length;
+          S.roadCorrect = Object.keys(answers).filter(k => filled[k] === answers[k]).length;
+          submit.textContent = '브리핑 시작';
+          draw();
+          return;
+        }
+        ov.remove(); resolve();
+      };
+
+      box.append(
+        h('h3', null, '클로징 브리핑: 빈칸 채우기'),
+        h('p', { style: 'font-size:.75em;margin:0' }, '빈칸을 누르고 카드를 고르세요. ★ 표시는 상담 중 모은 키워드 카드입니다. 채운 빈칸을 다시 누르면 비워집니다.'),
+        textEl, poolEl,
+        h('div', { class: 'row', style: 'justify-content:flex-end' }, submit));
+      selected = Object.keys(answers)[0];
+      draw();
+      UI.layer.append(ov);
+    });
+
+    const wrong = S.roadTotal - S.roadCorrect;
+    if (wrong > 0) changeTrust(-Math.min(wrong, 3), `로드맵 빈칸 ${wrong}개 틀림`);
+    if (S.trust <= 0) S.trust = 0.5;
+
+    // 정답으로 완성된 브리핑을 코치가 낭독
+    S.roadText = parts.map((part, i) => (i % 2 === 0 ? fill(part) : answers[part])).join('');
+    await titleCard('클로징', '겨울방학 로드맵 브리핑', 1000);
+    const sentences = S.roadText.split(/(?<=\.)\s+/).filter(s => s.trim());
+    for (const s of sentences) await say('coach', s);
+  }
+
+  /* --- 판결 */
+  async function verdictPhase() {
+    const v = S.trust >= 7 ? 'success' : S.trust >= 4 ? 'hold' : 'fail';
+    const label = { success: '재등록', hold: '보류', fail: '휴회' }[v];
+    BGM.play(v === 'success' ? 'ending' : 'sincere');
+    await say('parent', S.ep.verdict[v], { expr: v === 'success' ? 'sincere' : v === 'hold' ? 'doubt' : 'angry' });
+    await stamp(v, label);
+    await say('mentor', S.ep.mentorEnd);
+    return v;
+  }
+
+  /* =========================================================
+     6. 리포트 + 기록 저장
+     ========================================================= */
+  function scoreRubric() {
+    const empathy = S.eventsRun
+      ? (S.openingBest ? 1 : 0) + (S.eventsBest === S.eventsRun ? 1 : 0)
+      : (S.openingBest ? 2 : 0);
+    const data = S.wrongPresents <= 1 ? 2 : S.wrongPresents <= 3 ? 1 : 0;
+    let fit = S.traps === 0 ? 2 : S.traps === 1 ? 1 : 0;
+    if (S.typeGuessRight === false) fit = Math.max(0, fit - 1);
+    const ratio = S.roadTotal ? S.roadCorrect / S.roadTotal : 0;
+    const plan = ratio >= 0.8 ? 2 : ratio >= 0.5 ? 1 : 0;
+    const closing = S.finalTries === 1 ? 2 : S.finalTries === 2 ? 1 : 0;
+    return [
+      ['공감 오프닝', empathy, '첫마디와 돌발 상황에서 감정을 먼저 받았는가'],
+      ['데이터 진단', data, `엉뚱한 자료 제시 ${S.wrongPresents}회`],
+      ['유형 맞춤', fit, `함정(책임 전가·추상적 약속 등) ${S.traps}회` + (S.typeGuessRight === null ? '' : S.typeGuessRight ? ' · 유형 판정 성공' : ' · 유형 판정 실패')],
+      ['겨울방학 처방', plan, `로드맵 빈칸 ${S.roadCorrect} / ${S.roadTotal}`],
+      ['클로징', closing, S.finalTries === 1 ? '진짜 걱정을 한 번에 짚음' : S.finalTries === 2 ? '두 번째에 짚음' : '선배가 대신 짚어 줌']
+    ];
+  }
+
+  function timelineSvg() {
+    const pts = S.timeline;
+    const W = 520, H = 170, L = 34, R = 12, T = 14, B = 26;
+    const x = i => L + (pts.length === 1 ? 0 : i * (W - L - R) / (pts.length - 1));
+    const y = v => T + (10 - v) * (H - T - B) / 10;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const add = (tag, attrs, text) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text; svg.append(e); return e; };
+    for (const v of [0, 4, 7, 10]) {
+      add('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v === 7 ? '#2f9e57' : v === 4 ? '#e39a1b' : '#e2ddd0', 'stroke-dasharray': v === 7 || v === 4 ? '4 4' : '' });
+      add('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#666' }, v);
+    }
+    add('text', { x: W - R, y: y(7) - 4, 'text-anchor': 'end', 'font-size': 10, fill: '#2f9e57' }, '재등록 7');
+    add('polyline', { points: pts.map((p, i) => `${x(i)},${y(p.trust)}`).join(' '), fill: 'none', stroke: '#1b2340', 'stroke-width': 2.5 });
+    pts.forEach((p, i) => { const c = add('circle', { cx: x(i), cy: y(p.trust), r: 4, fill: '#9b2f3c' }); const t = document.createElementNS(ns, 'title'); t.textContent = `${p.label}: ${p.trust}`; c.append(t); });
+    add('text', { x: L, y: H - 6, 'font-size': 11, fill: '#666' }, '시작');
+    add('text', { x: W - R, y: H - 6, 'text-anchor': 'end', 'font-size': 11, fill: '#666' }, '판결');
+    return svg;
+  }
+
+  function buildRecord(verdict, rubric) {
+    const total = rubric.reduce((a, r) => a + r[1], 0);
+    return {
+      token: CFG.TOKEN || '',
+      time: new Date().toISOString(),
+      teacherName: P.teacherName,
+      caseKey: Object.keys(EPS).find(k => EPS[k] === S.ep) || '',
+      coachName: coachName(),
+      coachGender: P.gender === 'f' ? '여' : '남',
+      studentName: P.studentName,
+      level: COM.levels[P.level].label,
+      style: COM.styles[P.style].label,
+      grade: COM.grades[P.grade].label,
+      result: S.ep.result,
+      parentType: COM.parents[S.ep.parent].type,
+      difficulty: S.diff.label,
+      episode: `제${S.ep.no}화 ${S.ep.title}`,
+      verdict: { success: '재등록', hold: '보류', fail: '휴회' }[verdict],
+      trust: S.trust,
+      empathy: rubric[0][1], data: rubric[1][1], fit: rubric[2][1], plan: rubric[3][1], closing: rubric[4][1],
+      total,
+      wrongPresents: S.wrongPresents,
+      traps: S.traps,
+      ngs: S.ngs.map(n => n.label).join(', '),
+      retries: S.retries,
+      hintsUsed: S.hintsUsed,
+      durationSec: Math.round((Date.now() - S.startedAt) / 1000),
+      device: /Mobi/i.test(navigator.userAgent) ? '모바일' : 'PC'
+    };
+  }
+
+  async function postSheet(obj) {
+    if (!CFG.APPS_SCRIPT_URL) return 'local';
+    try {
+      await fetch(CFG.APPS_SCRIPT_URL, {
+        method: 'POST', mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(obj)
+      });
+      return 'sent';
+    } catch (e) {
+      return 'error';
+    }
+  }
+
+  async function sendRecord(rec) {
+    const local = store.get('counsel-records', []);
+    local.unshift(rec);
+    store.set('counsel-records', local.slice(0, 300));
+    return postSheet(rec);
+  }
+
+  function reportScreen(verdict) {
+    const rubric = scoreRubric();
+    const rec = buildRecord(verdict, rubric);
+    newStage('bg_office');
+    stage.classList.add('report');
+    const status = h('span', { class: 'save-status' }, '기록 저장 중…');
+    const panel = h('div', { class: 'panel' });
+    const vLabel = { success: '재등록', hold: '보류', fail: '휴회' }[verdict];
+
+    const table = h('table', { class: 'rubric' }, h('tr', null, h('th', null, '항목'), h('th', null, '점수'), h('th', null, '근거')));
+    for (const [name, pts, why] of rubric) table.append(h('tr', null, h('td', null, name), h('td', { class: 'pts' }, `${pts} / 2`), h('td', null, why)));
+
+    const ngBox = h('div');
+    if (S.ngs.length) for (const n of S.ngs) ngBox.append(h('div', { class: 'ng-item' }, h('b', null, `[${n.phase}] ${n.label}`), ' — ', `“${n.text}”`));
+    else ngBox.append(h('p', { style: 'font-size:.8em' }, '금지 멘트 없음. 훌륭해요.'));
+
+    const copyBtn = h('button', {
+      class: 'btn ghost', onclick: async () => {
+        try { await navigator.clipboard.writeText(S.roadText); copyBtn.textContent = '복사됨'; } catch (e) { copyBtn.textContent = '복사 실패'; }
+      }
+    }, '브리핑 문장 복사');
+
+    panel.append(
+      h('div', { class: 'report-head' },
+        h('h2', { style: 'margin:0' }, `제${S.ep.no}화 「${S.ep.title}」 리포트`),
+        h('span', { class: 'badge ' + verdict }, vLabel),
+        h('div', { class: 'spacer' }),
+        h('span', { class: 'score-big' }, `${rec.total}`), h('span', null, ' / 10')),
+      h('p', { style: 'font-size:.8em;color:#555' }, `${rec.coachName} 코치 · ${rec.studentName} (${rec.grade}, ${rec.level}, ${rec.style}) · ${rec.parentType} ${COM.parents[S.ep.parent].name} · ${rec.difficulty} · ${Math.floor(rec.durationSec / 60)}분 ${rec.durationSec % 60}초`),
+      h('div', { class: 'two-col' },
+        h('div', null, h('h3', null, '연수 채점 기준 10점'), table,
+          h('h3', null, '오늘 나온 금지 멘트'), ngBox),
+        h('div', null, h('h3', null, '장면별 신뢰 변화'), h('div', { class: 'timeline' }, timelineSvg()),
+          h('h3', null, '완성한 로드맵 브리핑'), h('div', { class: 'road-final' }, S.roadText),
+          h('div', { class: 'row', style: 'margin-top:.4em' }, copyBtn))),
+      h('div', { class: 'row', style: 'margin-top:1em' },
+        status, h('div', { class: 'spacer' }),
+        h('button', { class: 'btn ghost', onclick: () => feedbackModal(rec) }, '후기 남기기'),
+        h('button', { class: 'btn ghost', onclick: () => rankingScreen(rec.caseKey) }, '랭킹'),
+        h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '게시판'),
+        h('button', { class: 'btn ghost', onclick: caseScreen }, '다른 케이스'),
+        h('button', { class: 'btn gold', onclick: startGame }, '같은 케이스 다시'))
+    );
+    stage.append(panel);
+    sendRecord(rec).then(async r => {
+      status.textContent = r === 'sent' ? '기록을 구글 시트로 보냈어요.' : r === 'local' ? '이 브라우저에 기록했어요. (config.js에 Apps Script 주소를 넣으면 시트에 쌓여요)' : '시트 전송에 실패해 이 브라우저에만 기록했어요.';
+      const rk = await loadRanking(rec.caseKey);
+      if (rk && rk.me && status.isConnected) status.textContent += ` · 이 케이스 랭킹 ${rk.me.rank}위 / ${rk.count}명`;
+    });
+    setTimeout(() => { if (panel.isConnected && !stage.querySelector('.modal-wrap')) feedbackModal(rec); }, 1500);
+  }
+
+  /* =========================================================
+     7. 기록 보기
+     ========================================================= */
+  async function recordsScreen() {
+    newStage('bg_title');
+    BGM.play('title');
+    const panel = h('div', { class: 'panel' });
+    const nameInput = h('input', { class: 'text', value: P.teacherName });
+    const body = h('div');
+    const load = async () => {
+      body.innerHTML = '<p>불러오는 중…</p>';
+      let rows = null, src = '';
+      if (CFG.APPS_SCRIPT_URL) {
+        try {
+          const url = `${CFG.APPS_SCRIPT_URL}?name=${encodeURIComponent(nameInput.value.trim())}&token=${encodeURIComponent(CFG.TOKEN || '')}`;
+          const res = await fetch(url);
+          const json = await res.json();
+          if (json.ok) { rows = json.rows; src = '구글 시트'; }
+        } catch (e) { /* 시트 실패 시 로컬로 */ }
+      }
+      if (!rows) {
+        const n = nameInput.value.trim();
+        rows = store.get('counsel-records', []).filter(r => !n || teacherOf(r) === n);
+        src = '이 브라우저';
+      }
+      body.innerHTML = '';
+      body.append(h('p', { style: 'font-size:.75em;color:#555' }, `${src}에서 불러온 기록 ${rows.length}건`));
+      if (!rows.length) { body.append(h('p', null, '아직 기록이 없어요.')); return; }
+      const t = h('table', { class: 'records' }, h('tr', null, ...['날짜', '선생님', '에피소드', '학부모', '난이도', '판결', '총점', '함정', '시간'].map(x => h('th', null, x))));
+      for (const r of rows) {
+        const d = new Date(r.time);
+        t.append(h('tr', null,
+          h('td', null, isNaN(d) ? r.time : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`),
+          h('td', null, teacherOf(r) === nameInput.value.trim() ? teacherOf(r) : maskName(teacherOf(r))), h('td', null, r.episode), h('td', null, r.parentType), h('td', null, r.difficulty),
+          h('td', null, r.verdict), h('td', null, `${r.total}/10`), h('td', null, r.traps), h('td', null, `${Math.round(r.durationSec / 60)}분`)));
+      }
+      body.append(t);
+    };
+    panel.append(
+      h('h2', null, '상담 기록'),
+      h('div', { class: 'row' }, h('b', null, '내 이름'), nameInput, h('button', { class: 'btn', onclick: load }, '불러오기'), h('div', { class: 'spacer' }), h('button', { class: 'btn ghost', onclick: titleScreen }, '처음으로')),
+      body);
+    stage.append(panel);
+    load();
+  }
+
+
+  /* =========================================================
+     8. 랭킹 · 게시판 · 후기
+     ========================================================= */
+  const DIFF_W = { '캐주얼': 1, '노멀': 2, '하드': 3 };
+  function maskName(name) {
+    const ch = [...String(name || '').trim()];
+    if (!ch.length) return '익명';
+    if (ch.length === 1) return '*';
+    if (ch.length === 2) return ch[0] + '*';
+    return ch[0] + '*'.repeat(ch.length - 2) + ch[ch.length - 1];
+  }
+  function teacherOf(r) { return String(r.teacherName || r.coachName || '').trim(); }
+  function caseLabel(key) {
+    const ep = EPS[key];
+    if (!ep) return '케이스 밖';
+    return `제${ep.no}화 ${COM.results[ep.result]}·${COM.parents[ep.parent].type}`;
+  }
+  const fmtDate = t => { const d = new Date(t); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const fmtDur = sec => `${Math.floor((+sec || 0) / 60)}분 ${(+sec || 0) % 60}초`;
+
+  /* 순위 비교: 총점 → 난이도 → 최종 신뢰 → 플레이 시간(짧을수록) → 먼저 한 기록 */
+  function cmpRec(a, b) {
+    return ((+b.total || 0) - (+a.total || 0)) ||
+      ((DIFF_W[b.difficulty] || 0) - (DIFF_W[a.difficulty] || 0)) ||
+      ((+b.trust || 0) - (+a.trust || 0)) ||
+      ((+a.durationSec || 0) - (+b.durationSec || 0)) ||
+      (new Date(a.time) - new Date(b.time));
+  }
+  /* 시트를 못 쓸 때(Apps Script 주소가 없을 때) 이 브라우저 기록으로 같은 규칙의 랭킹을 만듦 */
+  function computeRanking(rows, caseKey, me) {
+    const best = {};
+    for (const r of rows) {
+      const t = teacherOf(r), c = r.caseKey;
+      if (!t || !c || (caseKey !== 'all' && c !== caseKey)) continue;
+      const k = t + '|' + c;
+      if (!best[k] || cmpRec(r, best[k]) < 0) best[k] = r;
+    }
+    let list;
+    if (caseKey === 'all') {
+      const per = {};
+      for (const r of Object.values(best)) {
+        const t = teacherOf(r);
+        const o = per[t] = per[t] || { teacher: t, cases: 0, clears: 0, sum: 0 };
+        o.cases++; if (r.verdict === '재등록') o.clears++; o.sum += +r.total || 0;
+      }
+      list = Object.values(per).sort((a, b) => (b.sum - a.sum) || (b.clears - a.clears) || (a.cases - b.cases));
+    } else {
+      list = Object.values(best).sort(cmpRec).map(r => ({ teacher: teacherOf(r), total: +r.total || 0, difficulty: r.difficulty, verdict: r.verdict, trust: r.trust, durationSec: r.durationSec, time: r.time }));
+    }
+    const meName = String(me || '').trim();
+    const out = list.map((o, i) => { const { teacher, ...rest } = o; return { rank: i + 1, name: maskName(teacher), mine: !!meName && teacher === meName, ...rest }; });
+    return { ok: true, count: out.length, list: out.slice(0, 20), me: out.find(o => o.mine) || null };
+  }
+
+  async function apiGet(params) {
+    if (!CFG.APPS_SCRIPT_URL) return null;
+    try {
+      const q = new URLSearchParams(Object.assign({}, params, { token: CFG.TOKEN || '' }));
+      const res = await fetch(`${CFG.APPS_SCRIPT_URL}?${q}`);
+      const json = await res.json();
+      return json && json.ok ? json : null;
+    } catch (e) { return null; }
+  }
+  async function loadRanking(caseKey) {
+    const remote = await apiGet({ action: 'ranking', case: caseKey, name: P.teacherName });
+    if (remote) return Object.assign(remote, { src: '구글 시트' });
+    return Object.assign(computeRanking(store.get('counsel-records', []), caseKey, P.teacherName), { src: '이 브라우저' });
+  }
+
+  function rankingScreen(caseKey) {
+    caseKey = caseKey && (caseKey === 'all' || EPS[caseKey]) ? caseKey : 'all';
+    newStage('bg_title');
+    BGM.play('title');
+    const panel = h('div', { class: 'panel' });
+    const picker = h('div', { class: 'rank-picker' });
+    const body = h('div', { class: 'rank-body' });
+
+    function drawPicker() {
+      picker.innerHTML = '';
+      picker.append(h('button', { class: 'rank-all' + (caseKey === 'all' ? ' on' : ''), onclick: () => { caseKey = 'all'; drawPicker(); load(); } }, '🏆 종합'));
+      const grid = h('div', { class: 'rank-grid' });
+      grid.append(h('span'), ...['A', 'B', 'C', 'D'].map(p => h('span', { class: 'rk-h' }, COM.parents[p].type)));
+      for (const res of ['Good', 'So-so', 'Bad']) {
+        grid.append(h('span', { class: 'rk-h' }, COM.results[res]));
+        for (const p of ['A', 'B', 'C', 'D']) {
+          const k = epKey(res, p), ep = EPS[k];
+          grid.append(h('button', { class: 'rk-cell' + (caseKey === k ? ' on' : ''), title: ep ? ep.title : '', onclick: () => { caseKey = k; drawPicker(); load(); } }, ep ? `제${ep.no}화` : '-'));
+        }
+      }
+      picker.append(grid);
+    }
+
+    async function load() {
+      body.innerHTML = '';
+      body.append(h('p', null, '불러오는 중…'));
+      const rk = await loadRanking(caseKey);
+      if (!body.isConnected) return;
+      body.innerHTML = '';
+      const ep = EPS[caseKey];
+      body.append(h('h3', { style: 'margin-top:0' }, caseKey === 'all' ? '종합 랭킹 · 케이스별 최고점 합계' : `제${ep.no}화 「${ep.title}」 · ${COM.results[ep.result]} × ${COM.parents[ep.parent].type}`));
+      body.append(h('p', { class: 'muted' }, `${rk.src} 기준 · 참가 ${rk.count}명 · 한 사람은 최고 기록 하나만 올라가요` + (caseKey === 'all' ? '' : ' · 순위: 총점 → 난이도 → 최종 신뢰 → 플레이 시간')));
+      if (!rk.list.length) { body.append(h('p', null, '아직 기록이 없어요. 첫 번째 주인공이 되어 보세요!')); return; }
+      const medal = n => n === 1 ? '🥇' : n === 2 ? '🥈' : n === 3 ? '🥉' : n;
+      const t = h('table', { class: 'records rank' });
+      if (caseKey === 'all') {
+        t.append(h('tr', null, ...['순위', '선생님', '최고점 합계', '재등록 케이스', '도전 케이스'].map(x => h('th', null, x))));
+        for (const o of rk.list) t.append(h('tr', { class: o.mine ? 'mine' : '' }, h('td', null, medal(o.rank)), h('td', null, o.name + (o.mine ? ' (나)' : '')), h('td', null, `${o.sum}점`), h('td', null, `${o.clears} / 12`), h('td', null, `${o.cases} / 12`)));
+      } else {
+        t.append(h('tr', null, ...['순위', '선생님', '총점', '난이도', '판결', '최종 신뢰', '플레이 시간', '날짜'].map(x => h('th', null, x))));
+        for (const o of rk.list) t.append(h('tr', { class: o.mine ? 'mine' : '' }, h('td', null, medal(o.rank)), h('td', null, o.name + (o.mine ? ' (나)' : '')), h('td', null, `${o.total} / 10`), h('td', null, o.difficulty), h('td', null, o.verdict), h('td', null, o.trust), h('td', null, fmtDur(o.durationSec)), h('td', null, fmtDate(o.time))));
+      }
+      body.append(t);
+      if (rk.me && rk.me.rank > rk.list.length) body.append(h('p', { class: 'my-rank' }, `내 순위: ${rk.me.rank}위 / ${rk.count}명`));
+      else if (!rk.me && P.teacherName) body.append(h('p', { class: 'muted' }, `${P.teacherName} 선생님 기록은 아직 이 랭킹에 없어요.`));
+    }
+
+    panel.append(
+      h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, '선생님 랭킹'), h('div', { class: 'spacer' }),
+        h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '게시판'),
+        h('button', { class: 'btn ghost', onclick: titleScreen }, '처음으로')),
+      h('div', { class: 'rank-layout' }, picker, body));
+    stage.append(panel);
+    drawPicker();
+    load();
+  }
+
+  /* --- 후기 · 서비스 평가 · 오류/아이디어 */
+  function feedbackModal(rec) {
+    if (stage.querySelector('.modal-wrap')) return;
+    let rating = 0;
+    const stars = h('div', { class: 'stars' });
+    const drawStars = () => {
+      stars.innerHTML = '';
+      for (let i = 1; i <= 5; i++) stars.append(h('button', { class: 'star' + (i <= rating ? ' on' : ''), title: `${i}점`, onclick: () => { rating = i; drawStars(); } }, '★'));
+    };
+    drawStars();
+    const review = h('textarea', { maxlength: 500, rows: 3, placeholder: '좋았던 점, 연수에 도움이 된 점, 아쉬운 점을 자유롭게 적어 주세요.' });
+    const idea = h('textarea', { maxlength: 500, rows: 3, placeholder: '어색한 대사, 버그, 이런 케이스나 기능이 있으면 좋겠다는 아이디어' });
+    const warn = h('p', { class: 'warn-line hidden' }, '별점이나 내용 중 하나는 남겨 주세요.');
+    const wrap = h('div', { class: 'modal-wrap' });
+    const close = () => wrap.remove();
+    const submit = async () => {
+      if (!rating && !review.value.trim() && !idea.value.trim()) { warn.classList.remove('hidden'); return; }
+      const post = {
+        type: 'feedback', token: CFG.TOKEN || '', time: new Date().toISOString(),
+        teacherName: P.teacherName, coachName: coachName(),
+        caseKey: rec ? rec.caseKey : '', episode: rec ? rec.episode : '', verdict: rec ? rec.verdict : '', total: rec ? rec.total : '',
+        rating, review: review.value.trim(), idea: idea.value.trim(),
+        device: /Mobi/i.test(navigator.userAgent) ? '모바일' : 'PC'
+      };
+      const local = store.get('counsel-posts', []);
+      local.unshift(post);
+      store.set('counsel-posts', local.slice(0, 200));
+      sendBtn.disabled = true; sendBtn.textContent = '올리는 중…';
+      const r = await postSheet(post);
+      modal.innerHTML = '';
+      modal.append(h('h2', null, '고마워요!'),
+        h('p', null, r === 'sent' ? '게시판에 올렸어요. 남겨 주신 의견은 다음 연수 준비에 반영할게요.' : '이 브라우저 게시판에 저장했어요. (Apps Script를 연결하면 모두가 함께 보는 게시판이 돼요)'),
+        h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:1em' },
+          h('button', { class: 'btn ghost', onclick: close }, '닫기'),
+          h('button', { class: 'btn gold', onclick: () => boardScreen() }, '게시판 보기')));
+    };
+    const sendBtn = h('button', { class: 'btn gold', onclick: submit }, '게시판에 올리기');
+    const modal = h('div', { class: 'modal' },
+      h('h2', null, rec ? `제${(EPS[rec.caseKey] || {}).no || ''}화, 어땠어요?` : '후기 · 의견 남기기'),
+      h('p', { class: 'muted' }, `게시판에는 ${maskName(P.teacherName)}처럼 이름 가운데를 가려서 올라가요.`),
+      h('div', { class: 'fb-row' }, h('b', null, '서비스 평가'), stars),
+      h('label', null, h('b', null, '후기'), review),
+      h('label', null, h('b', null, '오류 · 아이디어'), h('small', null, ' (선택)'), idea),
+      warn,
+      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:.6em' },
+        h('button', { class: 'btn ghost', onclick: close }, '나중에'), sendBtn));
+    wrap.append(modal);
+    wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
+    stage.append(wrap);
+  }
+
+  async function loadBoard() {
+    const remote = await apiGet({ action: 'board' });
+    if (remote) return Object.assign(remote, { src: '구글 시트' });
+    const posts = store.get('counsel-posts', []).map(p => Object.assign({}, p, { name: maskName(p.teacherName), teacherName: undefined }));
+    const rated = posts.filter(p => +p.rating > 0);
+    return { ok: true, src: '이 브라우저', posts, count: posts.length, avg: rated.length ? rated.reduce((a, p) => a + (+p.rating), 0) / rated.length : 0, rated: rated.length };
+  }
+
+  function boardScreen() {
+    newStage('bg_title');
+    BGM.play('title');
+    let filter = 'all', data = null;
+    const panel = h('div', { class: 'panel' });
+    const summary = h('div', { class: 'board-summary' });
+    const tabs = h('div', { class: 'row board-tabs' });
+    const list = h('div', { class: 'board-list' });
+    const starStr = n => '★'.repeat(n) + '☆'.repeat(5 - n);
+
+    function drawTabs() {
+      tabs.innerHTML = '';
+      for (const [k, label] of [['all', '전체'], ['review', '후기'], ['idea', '오류 · 아이디어']])
+        tabs.append(h('button', { class: 'chip' + (filter === k ? ' on' : ''), onclick: () => { filter = k; drawTabs(); drawList(); } }, label));
+    }
+    function drawList() {
+      list.innerHTML = '';
+      if (!data) { list.append(h('p', null, '불러오는 중…')); return; }
+      const posts = data.posts.filter(p => filter === 'all' || (filter === 'review' ? p.review || +p.rating : p.idea));
+      if (!posts.length) { list.append(h('p', null, '아직 글이 없어요. 첫 글을 남겨 주세요!')); return; }
+      for (const p of posts) {
+        list.append(h('div', { class: 'post' },
+          h('div', { class: 'post-head' },
+            +p.rating ? h('span', { class: 'post-stars' }, starStr(+p.rating)) : null,
+            h('b', null, p.name),
+            h('span', { class: 'post-case' }, p.caseKey ? caseLabel(p.caseKey) : '일반 의견'),
+            p.verdict ? h('span', { class: 'post-case' }, `${p.verdict} ${p.total}점`) : null,
+            h('div', { class: 'spacer' }),
+            h('small', null, fmtDate(p.time))),
+          p.review ? h('p', { class: 'post-text' }, p.review) : null,
+          p.idea ? h('div', { class: 'post-idea' }, h('b', null, '오류 · 아이디어  '), p.idea) : null));
+      }
+    }
+
+    panel.append(
+      h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, '후기 게시판'), h('div', { class: 'spacer' }),
+        h('button', { class: 'btn gold', onclick: () => feedbackModal(null) }, '글쓰기'),
+        h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '랭킹'),
+        h('button', { class: 'btn ghost', onclick: titleScreen }, '처음으로')),
+      summary, tabs, list);
+    stage.append(panel);
+    drawTabs(); drawList();
+    loadBoard().then(d => {
+      data = d;
+      if (!panel.isConnected) return;
+      summary.innerHTML = '';
+      summary.append(
+        h('span', { class: 'avg' }, d.rated ? `★ ${(+d.avg).toFixed(1)}` : '★ -'),
+        h('span', null, d.rated ? ` 서비스 평가 ${d.rated}명 · 글 ${d.count}개` : ` 글 ${d.count}개`),
+        h('small', { class: 'muted' }, `  (${d.src} 기준)`));
+      drawList();
+    });
+  }
+
+  /* ---------------------------------------------------- 시작 */
+  titleScreen();
+})();

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스프라이트 자르기 도구 — 상담실의 판결</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root { --navy:#1b2340; --cream:#fbf3df; --gold:#f2b544; --maroon:#9b2f3c; --line:#d8d2c0; }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; font: 15px/1.55 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; background: #f4efe3; color: #1a1d29; }
+  header { background: var(--navy); color: #fff; padding: 16px 24px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; opacity: .8; font-size: 13px; }
+  main { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 20px; padding: 20px 24px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  label { display: block; font-weight: 700; margin: 14px 0 6px; font-size: 14px; }
+  label:first-child { margin-top: 0; }
+  select, input[type=number] { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #b9b3a3; border-radius: 8px; }
+  input[type=range] { width: 100%; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .hint { font-size: 12px; color: #666; margin: 4px 0 0; }
+  .btn { display: inline-block; border: 0; border-radius: 8px; padding: 10px 14px; font: inherit; font-weight: 700; cursor: pointer; background: var(--navy); color: #fff; width: 100%; margin-top: 10px; }
+  .btn.gold { background: var(--gold); color: #1a1d29; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .drop { border: 2px dashed #b9b3a3; border-radius: 12px; padding: 18px; text-align: center; cursor: pointer; background: var(--cream); }
+  .drop.on { border-color: var(--maroon); }
+  .src { position: relative; margin-bottom: 16px; }
+  .src img { width: 100%; display: block; border-radius: 8px; }
+  .src .grid { position: absolute; inset: 0; display: grid; pointer-events: none; }
+  .src .grid div { border: 1px dashed rgba(155,47,60,.9); display: flex; align-items: flex-start; justify-content: flex-start; }
+  .src .grid span { background: rgba(155,47,60,.9); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 0 0 6px 0; }
+  .out { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .cell { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px; text-align: center; font-size: 12px; }
+  .cell .pv { height: 190px; display: flex; align-items: flex-end; justify-content: center; border-radius: 6px;
+    background: repeating-conic-gradient(#e9e4d6 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+  .cell img { max-width: 100%; max-height: 100%; }
+  .cell b { display: block; margin-top: 6px; word-break: break-all; }
+  .cell a { color: var(--maroon); font-weight: 700; }
+  .empty { color: #888; text-align: center; padding: 40px 0; }
+  ol { padding-left: 20px; margin: 8px 0 0; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>스프라이트 자르기 도구</h1>
+  <p>ChatGPT로 만든 스프라이트 시트를 칸별로 자르고, 흰 배경을 지우고, 게임 파일 이름으로 내려받습니다.</p>
+</header>
+<main>
+  <section class="card">
+    <label for="preset">1. 어떤 시트인가요?</label>
+    <select id="preset"></select>
+    <p class="hint" id="presetHint"></p>
+
+    <label>2. 시트 이미지 올리기</label>
+    <div class="drop" id="drop">여기를 누르거나 이미지를 끌어다 놓으세요<input type="file" id="file" accept="image/*" hidden></div>
+
+    <label>칸 나누기 (가로 × 세로)</label>
+    <div class="row"><input type="number" id="cols" min="1" max="8"><input type="number" id="rows" min="1" max="8"></div>
+
+    <label for="inset">칸 안쪽 여백 자르기 <span id="insetV"></span></label>
+    <input type="range" id="inset" min="0" max="12" value="2">
+    <p class="hint">칸 사이 경계선이 같이 잘려 들어오면 조금 올리세요.</p>
+
+    <label><input type="checkbox" id="removeBg" checked> 배경 지우기 (투명하게)</label>
+    <label for="tol">배경 지우는 정도 <span id="tolV"></span></label>
+    <input type="range" id="tol" min="5" max="80" value="32">
+    <p class="hint">배경이 덜 지워지면 올리고, 옷이나 얼굴이 같이 지워지면 내리세요.</p>
+
+    <label><input type="checkbox" id="trim" checked> 남는 투명 여백 잘라내기</label>
+
+    <button class="btn gold" id="zipBtn" disabled>3. 모두 내려받기 (zip)</button>
+    <p class="hint">받은 파일을 압축 풀어 게임의 <b>assets</b> 폴더에 넣으면 끝입니다.</p>
+
+    <ol>
+      <li>ChatGPT 프롬프트는 <b>IMAGE_PROMPTS.md</b>에 있습니다.</li>
+      <li>시트 칸 순서는 왼쪽 위부터 오른쪽으로, 다음 줄로 갑니다.</li>
+      <li>이름이 비어 있는 칸은 저장하지 않습니다.</li>
+    </ol>
+  </section>
+
+  <section>
+    <div class="src" id="src"></div>
+    <div class="out" id="out"><div class="empty">시트를 올리면 잘린 결과가 여기에 나옵니다.</div></div>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+{
+  const EX = ['normal', 'doubt', 'surprise', 'angry', 'sincere'];
+  const parent = k => ({ label: `학부모 ${k} 표정 시트 (3×2)`, cols: 3, rows: 2, bg: true,
+    names: [...EX.map(e => `parent_${k}_${e}`), ''],
+    hint: '순서: 기본 · 의심 · 놀람 / 화남 · 진심 · (빈칸)' });
+  const PRESETS = {
+    parentA: parent('A'), parentB: parent('B'), parentC: parent('C'), parentD: parent('D'),
+    coaches: { label: '코치 남녀 시트 (2×2)', cols: 2, rows: 2, bg: true,
+      names: ['coach_f_normal', 'coach_f_confident', 'coach_m_normal', 'coach_m_confident'],
+      hint: '순서: 다온 기본 · 다온 자신감 / 한결 기본 · 한결 자신감' },
+    mentorStudent: { label: '선배 코치 · 학생 시트 (2×1)', cols: 2, rows: 1, bg: true,
+      names: ['mentor_normal', 'student_normal'], hint: '순서: 윤서진 선배 · 학생' },
+    icons: { label: '상담 파일 아이콘 시트 (4×2)', cols: 4, rows: 2, bg: false,
+      names: ['ev_exam', 'ev_trend', 'ev_homework', 'ev_log', 'ev_photo', 'ev_diag', 'ev_roadmap', 'ev_msg'],
+      hint: '순서: 시험지 · 성적 추이 · 숙제 · 수업 일지 / 공부 흔적 · 성향 진단 · 로드맵 · 문자' },
+    bg_title: { label: '배경: 타이틀 (한 장)', cols: 1, rows: 1, bg: false, names: ['bg_title'], hint: '자르지 않고 이름만 맞춥니다.' },
+    bg_desk: { label: '배경: 코치 책상 (한 장)', cols: 1, rows: 1, bg: false, names: ['bg_desk'], hint: '자르지 않고 이름만 맞춥니다.' },
+    bg_office: { label: '배경: 상담실 (한 장)', cols: 1, rows: 1, bg: false, names: ['bg_office'], hint: '자르지 않고 이름만 맞춥니다.' }
+  };
+
+  const $ = id => document.getElementById(id);
+  const sel = $('preset');
+  for (const [k, v] of Object.entries(PRESETS)) { const o = document.createElement('option'); o.value = k; o.textContent = v.label; sel.append(o); }
+
+  let img = null, results = [];
+
+  function applyPreset() {
+    const p = PRESETS[sel.value];
+    $('cols').value = p.cols; $('rows').value = p.rows;
+    $('removeBg').checked = p.bg; $('trim').checked = p.bg;
+    $('presetHint').textContent = p.hint;
+    render();
+  }
+
+  function names() {
+    const p = PRESETS[sel.value];
+    const n = (+$('cols').value) * (+$('rows').value);
+    return Array.from({ length: n }, (_, i) => p.names[i] || '');
+  }
+
+  // 가장자리에서 시작해 배경색과 비슷한 픽셀만 투명하게 (안쪽 흰옷·흰자위는 보존)
+  function removeBackground(ctx, w, h, tol) {
+    const im = ctx.getImageData(0, 0, w, h), d = im.data;
+    const corners = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([x, y]) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2]]; });
+    const ref = corners.reduce((a, c) => a.map((v, j) => v + c[j] / 4), [0, 0, 0]);
+    const near = i => Math.abs(d[i] - ref[0]) + Math.abs(d[i + 1] - ref[1]) + Math.abs(d[i + 2] - ref[2]) <= tol * 3;
+    const seen = new Uint8Array(w * h), stack = [];
+    for (let x = 0; x < w; x++) { stack.push(x, (h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { stack.push(y * w, y * w + w - 1); }
+    while (stack.length) {
+      const p = stack.pop();
+      if (seen[p]) continue; seen[p] = 1;
+      const i = p * 4;
+      if (!near(i)) continue;
+      d[i + 3] = 0;
+      const x = p % w, y = (p / w) | 0;
+      if (x > 0) stack.push(p - 1); if (x < w - 1) stack.push(p + 1);
+      if (y > 0) stack.push(p - w); if (y < h - 1) stack.push(p + w);
+    }
+    // 테두리 한 겹 부드럽게
+    for (let p = 0; p < w * h; p++) {
+      const i = p * 4; if (d[i + 3] === 0) continue;
+      const x = p % w, y = (p / w) | 0;
+      const nb = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].some(([a, b]) => a >= 0 && b >= 0 && a < w && b < h && d[(b * w + a) * 4 + 3] === 0);
+      if (nb && near(i)) d[i + 3] = 110;
+    }
+    ctx.putImageData(im, 0, 0);
+  }
+
+  function trimCanvas(c) {
+    const ctx = c.getContext('2d'), { width: w, height: h } = c, d = ctx.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) return c;
+    const pad = 6, nx = Math.max(0, x0 - pad), ny = Math.max(0, y0 - pad);
+    const nw = Math.min(w, x1 + pad + 1) - nx, nh = Math.min(h, y1 + pad + 1) - ny;
+    const o = document.createElement('canvas'); o.width = nw; o.height = nh;
+    o.getContext('2d').drawImage(c, nx, ny, nw, nh, 0, 0, nw, nh);
+    return o;
+  }
+
+  function render() {
+    $('insetV').textContent = $('inset').value + '%';
+    $('tolV').textContent = $('tol').value;
+    const cols = Math.max(1, +$('cols').value), rows = Math.max(1, +$('rows').value);
+    const nm = names();
+    const src = $('src'); src.innerHTML = '';
+    const out = $('out');
+    if (!img) { $('zipBtn').disabled = true; return; }
+
+    const view = document.createElement('img'); view.src = img.src; src.append(view);
+    const grid = document.createElement('div'); grid.className = 'grid';
+    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`; grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+    nm.forEach(n => { const c = document.createElement('div'); const s = document.createElement('span'); s.textContent = n || '(저장 안 함)'; c.append(s); grid.append(c); });
+    src.append(grid);
+
+    out.innerHTML = ''; results = [];
+    const cw = img.naturalWidth / cols, ch = img.naturalHeight / rows;
+    const ins = +$('inset').value / 100;
+    nm.forEach((name, i) => {
+      if (!name) return;
+      const cx = (i % cols) * cw, cy = Math.floor(i / cols) * ch;
+      const sx = cx + cw * ins, sy = cy + ch * ins, sw = cw * (1 - 2 * ins), sh = ch * (1 - 2 * ins);
+      let c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      if ($('removeBg').checked) removeBackground(ctx, c.width, c.height, +$('tol').value);
+      if ($('trim').checked) c = trimCanvas(c);
+      const url = c.toDataURL('image/png');
+      results.push({ name: name + '.png', canvas: c });
+      const cell = document.createElement('div'); cell.className = 'cell';
+      const pv = document.createElement('div'); pv.className = 'pv';
+      const im = document.createElement('img'); im.src = url; pv.append(im);
+      const b = document.createElement('b'); b.textContent = name + '.png';
+      const a = document.createElement('a'); a.href = url; a.download = name + '.png'; a.textContent = '이 파일만 받기';
+      cell.append(pv, b, a); out.append(cell);
+    });
+    $('zipBtn').disabled = results.length === 0;
+  }
+
+  function load(file) {
+    if (!file) return;
+    const r = new FileReader();
+    r.onload = () => { const i = new Image(); i.onload = () => { img = i; render(); }; i.src = r.result; };
+    r.readAsDataURL(file);
+  }
+
+  $('drop').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', e => load(e.target.files[0]));
+  $('drop').addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('on'); });
+  $('drop').addEventListener('dragleave', () => $('drop').classList.remove('on'));
+  $('drop').addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('on'); load(e.dataTransfer.files[0]); });
+  sel.addEventListener('change', applyPreset);
+  for (const id of ['cols', 'rows', 'inset', 'tol', 'removeBg', 'trim']) $(id).addEventListener('input', render);
+
+  $('zipBtn').addEventListener('click', async () => {
+    if (!window.JSZip) { alert('압축 도구를 불러오지 못했어요. 각 칸의 "이 파일만 받기"를 눌러 주세요.'); return; }
+    const zip = new JSZip();
+    for (const r of results) {
+      const blob = await new Promise(res => r.canvas.toBlob(res, 'image/png'));
+      zip.file(r.name, blob);
+    }
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = sel.value + '.zip'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  });
+
+  applyPreset();
+}
+</script>
+</body>
+</html>
