@@ -1774,7 +1774,7 @@
     stage.append(h('div', { class: 'title-wrap' },
       h('div', { class: 'logo' }, '상담실의 판결'),
       h('div', { class: 'gate' },
-        h('b', null, '연수 참가자 전용'),
+        h('b', null, '상담시뮬레이션 연결하기'),
         h('p', null, '안내받은 접속 비밀번호를 입력해 주세요.'),
         h('div', { class: 'row', style: 'justify-content:center' }, input, h('button', { class: 'btn gold', onclick: enter }, '입장')),
         err)),
