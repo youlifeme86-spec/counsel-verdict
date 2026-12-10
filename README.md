@@ -13,6 +13,7 @@ index.html            게임 첫 화면
 css/style.css         화면 디자인
 js/config.js          ★ 배포 전에 고칠 설정 (Apps Script 주소, 토큰)
 js/episodes.js        에피소드 대본 (여기에 추가하면 새 케이스가 열림)
+js/elementary.js      초등 버전 용어 바꾸기 (예비 초3~4, 예비 초5~6)
 js/game.js            게임 엔진
 assets/               게임 이미지 38개 (도트 그림, 모두 들어 있음)
 tools/sprite-cutter.html  ChatGPT 스프라이트 시트 자르기 도구

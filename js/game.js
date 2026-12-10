@@ -132,11 +132,30 @@
     return { ep, subj };
   }
 
-  window.__counselEpisodeFor = (key, choice) => episodeFor(key, choice).ep; // 자동 테스트용
+  /* ---------------------------------------------------- 초등 버전 */
+  const ELEM = window.ELEMENTARY || { replace: [] };
+  const EXAM_NAME = COM.evidence.exam.name;
+  const isElem = grade => !!(COM.grades[grade] && COM.grades[grade].elem);
+  function elemText(t) { for (const [re, to] of ELEM.replace) t = t.replace(re, to); return t; }
+  function elemDeep(o) {
+    if (typeof o === 'string') return elemText(o);
+    if (Array.isArray(o)) return o.map(elemDeep);
+    if (o && typeof o === 'object') { const r = {}; for (const k of Object.keys(o)) r[k] = elemDeep(o[k]); return r; }
+    return o;
+  }
+  function episodeForGrade(key, choice, grade) {
+    const r = episodeFor(key, choice);
+    if (!isElem(grade)) return r;
+    return { ep: elemDeep(r.ep), subj: r.subj };
+  }
+  function applyGradeTerms() { COM.evidence.exam.name = isElem(P.grade) ? (ELEM.examName || EXAM_NAME) : EXAM_NAME; }
+
+  window.__counselEpisodeFor = (key, choice, grade) => episodeForGrade(key, choice, grade || P.grade).ep; // 자동 테스트용
 
   function newRun() {
     const key = epKey(P.result, P.parent);
-    const { ep, subj } = episodeFor(key, P.subject);
+    const { ep, subj } = episodeForGrade(key, P.subject, P.grade);
+    applyGradeTerms();
     const diff = COM.difficulties[P.difficulty];
     S = {
       ep, diff, key, subj, wrongByLine: {}, easyShown: {},
