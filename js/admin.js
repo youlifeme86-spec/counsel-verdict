@@ -245,7 +245,8 @@
   /* ---------------------------------------------- 공통 틀 */
   function render() {
     app.innerHTML = '';
-    const tabs = [['overview', '한눈에 보기'], ['teachers', '선생님별'], ['cases', '케이스별'], ['mistakes', '실수와 후기']];
+    const inq = (RAW.inquiries || []).filter(q => (q.status || '접수') !== '처리 완료').length;
+    const tabs = [['overview', '한눈에 보기'], ['teachers', '선생님별'], ['cases', '케이스별'], ['mistakes', '실수와 후기'], ['inbox', '문의함' + (inq ? ` (${inq})` : '')]];
     app.append(h('header', null,
       h('h1', null, '상담실의 판결 · 관리자'),
       h('nav', null, tabs.map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; detail = null; render(); } }, l))),
@@ -259,6 +260,7 @@
     if (tab === 'overview') overview(main, data);
     else if (tab === 'teachers') detail ? teacherDetail(main, data, detail) : teachers(main, data);
     else if (tab === 'cases') cases(main, data);
+    else if (tab === 'inbox') inbox(main);
     else mistakes(main, data);
     main.append(h('p', { class: 'muted' }, `불러온 시각 ${fmtDT(RAW.now)} · 시작 후 ${ABANDON_MIN}분 동안 판결이 없으면 '이탈 추정'으로 봐요.`));
   }
@@ -490,6 +492,61 @@
     main.append(h('div', { class: 'box' },
       h('h2', null, `후기 ${data.board.length}개`, h('span', { class: 'muted' }, rated.length ? ` · 평균 별점 ${r1(avg(rated.map(b => +b.rating)))}` : ''), h('span', { class: 'sp' }), h('button', { class: 'btn dark', onclick: () => downloadCsv('후기', bcols, data.board) }, '엑셀로 받기')),
       table(bcols, data.board, { sort: 'time', empty: '후기가 아직 없어요.' })));
+  }
+
+  /* ---------------------------------------------- 5. 문의함 */
+  const IF = { kind: '', status: 'open' };
+  async function saveAnswer(q, status, answer, btn) {
+    btn.disabled = true; btn.textContent = '저장 중…';
+    try {
+      await fetch(CFG.APPS_SCRIPT_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ type: 'inquiryAnswer', key: savedKey(), id: q.id, status, answer }) });
+      q.status = status; q.answer = answer; q.answeredAt = answer ? new Date().toISOString() : '';
+      btn.textContent = '저장했어요';
+      setTimeout(render, 600);
+    } catch (e) { btn.disabled = false; btn.textContent = '다시 저장'; alert('저장하지 못했어요.'); }
+  }
+  function inbox(main) {
+    const all = (RAW.inquiries || []).filter(q => F.test || !isTest(q.teacherName)).slice().reverse();
+    const list = all.filter(q => (!IF.kind || q.kind === IF.kind) &&
+      (IF.status === 'all' || (IF.status === 'open' ? (q.status || '접수') !== '처리 완료' : (q.status || '접수') === IF.status)));
+    const sel = (key, opts) => { const s = h('select', { onchange: () => { IF[key] = s.value; render(); } }, opts.map(([v, l]) => h('option', { value: v, selected: IF[key] === v ? 'selected' : null }, l))); return s; };
+    const cnt = k => all.filter(q => q.kind === k).length;
+    const ideas = all.filter(q => q.kind === '아이디어' && +q.rating > 0);
+    main.append(h('div', { class: 'cards' },
+      h('div', { class: 'card' }, h('div', { class: 'k' }, '문의'), h('div', { class: 'v' }, cnt('문의') + '건')),
+      h('div', { class: 'card' }, h('div', { class: 'k' }, '오류 제보'), h('div', { class: 'v' }, cnt('오류 제보') + '건')),
+      h('div', { class: 'card' }, h('div', { class: 'k' }, '아이디어'), h('div', { class: 'v' }, cnt('아이디어') + '건'), h('div', { class: 's' }, ideas.length ? `평균 별점 ${r1(avg(ideas.map(q => +q.rating)))}` : '별점 없음')),
+      h('div', { class: 'card' }, h('div', { class: 'k' }, '아직 처리 안 함'), h('div', { class: 'v' }, all.filter(q => (q.status || '접수') !== '처리 완료').length + '건'))));
+    const cols = [
+      { key: 'time', label: '시간', csv: q => fmtDT(q.time) }, { key: 'kind', label: '종류' }, { key: 'teacherName', label: '선생님' }, { key: 'coachName', label: '코치 이름' },
+      { key: 'caseKey', label: '케이스', csv: q => q.caseKey ? caseLabel(q.caseKey) : '' }, { key: 'rating', label: '별점' }, { key: 'title', label: '제목' }, { key: 'content', label: '내용' },
+      { key: 'status', label: '처리 상태' }, { key: 'answer', label: '답변' }];
+    const box = h('div', { class: 'box' },
+      h('h2', null, `문의 · 오류 · 아이디어 ${list.length}건`, h('span', { class: 'sp' }),
+        sel('kind', [['', '종류 전체'], ['문의', '문의'], ['오류 제보', '오류 제보'], ['아이디어', '아이디어']]),
+        sel('status', [['open', '처리 안 한 것'], ['접수', '접수'], ['확인 중', '확인 중'], ['처리 완료', '처리 완료'], ['all', '전체']]),
+        h('button', { class: 'btn dark', onclick: () => downloadCsv('문의함', cols, list) }, '엑셀로 받기')),
+      h('p', { class: 'muted', style: 'margin:0 0 8px' }, '답변을 적고 저장하면, 선생님이 안내센터 "내 문의 내역"에서 볼 수 있어요.'));
+    if (!list.length) box.append(h('p', { class: 'muted' }, '해당하는 글이 없어요.'));
+    for (const q of list) {
+      const st = h('select', null, ['접수', '확인 중', '처리 완료'].map(v => h('option', { value: v, selected: (q.status || '접수') === v ? 'selected' : null }, v)));
+      const ta = h('textarea', { rows: 3, style: 'width:100%;font:inherit;padding:8px;border:1px solid #b9b3a0;border-radius:8px', placeholder: '답변 (선생님에게 보여요)' });
+      ta.value = q.answer || '';
+      const btn = h('button', { class: 'btn gold' }, '저장');
+      btn.onclick = () => saveAnswer(q, st.value, ta.value.trim(), btn);
+      const tagCls = q.kind === '오류 제보' ? 't-bad' : q.kind === '아이디어' ? 't-good' : 't-run';
+      const stCls = (q.status || '접수') === '처리 완료' ? 't-good' : (q.status === '확인 중' ? 't-hold' : 't-quit');
+      box.append(h('div', { style: 'border:1px solid #eee7d6;border-radius:10px;padding:12px;margin:10px 0' },
+        h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+          h('span', { class: 'tag ' + tagCls }, q.kind), h('b', null, `${q.teacherName} 선생님`), h('span', { class: 'muted' }, `코치 ${q.coachName || '-'}`),
+          q.caseKey ? h('span', { class: 'muted' }, caseLabel(q.caseKey)) : null, +q.rating ? h('span', null, '★'.repeat(+q.rating)) : null,
+          h('span', { class: 'muted' }, fmtDT(q.time) + ' · ' + (q.device || '')), h('span', { class: 'tag ' + stCls }, q.status || '접수')),
+        q.title ? h('div', { style: 'font-weight:700;margin-top:6px' }, q.title) : null,
+        h('div', { style: 'white-space:pre-wrap;margin:6px 0 10px' }, q.content),
+        h('div', { style: 'display:grid;grid-template-columns:120px 1fr 80px;gap:8px;align-items:start' }, st, ta, btn)));
+    }
+    main.append(box);
   }
 
   /* ---------------------------------------------- 시작 */

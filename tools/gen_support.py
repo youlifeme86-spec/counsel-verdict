@@ -14,8 +14,29 @@ const E=c.window.EPISODES;console.log(JSON.stringify(Object.keys(E).map(k=>({k,n
 eps.sort(key=lambda e: e['no'])
 
 NAV = [('index.html', '홈'), ('start.html', '처음 시작하기'), ('play.html', '상담 진행법'),
-       ('cases.html', '케이스 도감'), ('report.html', '채점과 리포트'), ('faq.html', '자주 묻는 질문')]
+       ('cases.html', '케이스 도감'), ('report.html', '채점과 리포트'), ('faq.html', '자주 묻는 질문'), ('contact.html', '문의·제보')]
 
+CSS_ADD = r'''
+.form{background:#fff;border:3px solid var(--navy);border-radius:14px;padding:18px;box-shadow:0 5px 0 var(--navy)}
+.form .row{display:grid;grid-template-columns:130px 1fr;gap:10px;align-items:center;margin:10px 0}
+.form label{font-weight:700;color:var(--navy)}
+.form label i{color:var(--bad);font-style:normal}
+.form input,.form select,.form textarea{font:inherit;padding:9px 11px;border:2px solid #c9bf9f;border-radius:10px;width:100%;background:#fffdf7}
+.form textarea{min-height:140px;resize:vertical}
+.kinds{display:flex;gap:8px;flex-wrap:wrap}
+.kinds button{font:inherit;font-weight:700;padding:8px 16px;border-radius:999px;border:2px solid var(--navy);background:#fff;color:var(--navy);cursor:pointer}
+.kinds button.on{background:var(--navy);color:#fff}
+.stars button{font-size:26px;background:none;border:0;cursor:pointer;color:#d8cfb4;padding:0 2px}
+.stars button.on{color:var(--gold)}
+.msg{font-weight:700;margin-top:10px;min-height:22px}
+.msg.ok{color:var(--good)}.msg.err{color:var(--bad)}
+.inq{background:#fff;border:2px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0}
+.inq .meta{font-size:13px;color:#666}
+.inq .ans{background:#eef6ef;border-left:5px solid var(--good);border-radius:8px;padding:8px 12px;margin-top:8px}
+.st{font-size:12px;font-weight:800;border-radius:999px;padding:1px 8px;background:#eee;color:#555}
+.st.s1{background:#fdf1da;color:#a86a00}.st.s2{background:#e3f4e8;color:var(--good)}
+@media (max-width:720px){.form .row{grid-template-columns:1fr;gap:4px}}
+'''
 CSS = r"""
 :root{--navy:#1b2340;--navy2:#26305a;--cream:#fbf3df;--gold:#f2b544;--maroon:#9b2f3c;--good:#2f9e57;--warn:#e39a1b;--bad:#d64545;--ink:#1a1d29;--line:#e3d8bd}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
@@ -89,7 +110,7 @@ footer a{color:var(--gold);margin:0 8px}
 @media (max-width:720px){.hero h1{font-size:34px}.two,.verdicts{grid-template-columns:1fr}.top nav a{padding:6px 8px;font-size:13.5px}h2{font-size:21px}}
 """
 
-def page(fname, title, hero, body, small=True):
+def page(fname, title, hero, body, small=True, scripts=''):
     nav = ''.join(f'<a href="{f}"{" class=on" if f == fname else ""}>{t}</a>' for f, t in NAV)
     heroh = (f'<section class="hero{" sm" if small else ""}"><div><h1>{hero[0]}</h1>'
              + (f'<div class="sub">{hero[1]}</div>' if hero[1] else '')
@@ -112,6 +133,7 @@ def page(fname, title, hero, body, small=True):
 <main>
 {body}
 </main>
+{scripts}
 <footer>
 <div><a href="../">게임 입장</a> · <a href="faq.html">자주 묻는 질문</a> · <a href="../admin.html">관리자</a></div>
 <div style="margin-top:8px">접속 비밀번호는 이 사이트에 없어요. 원장님·실장님께 받아 주세요. · 상상진학연구소</div>
@@ -121,7 +143,7 @@ def page(fname, title, hero, body, small=True):
 """
     open(os.path.join(OUT, fname), 'w').write(doc)
 
-open(os.path.join(OUT, 'support.css'), 'w').write(CSS.strip() + '\n')
+open(os.path.join(OUT, 'support.css'), 'w').write(CSS.strip() + '\n' + CSS_ADD.strip() + '\n')
 
 # ---------------------------------------------------------------- 홈
 page('index.html', '홈', ('상담실의 판결', '선생님 안내센터', '학부모 겨울방학 상담을, 실제로 하기 전에 게임으로 먼저 연습해요.'), """
@@ -134,6 +156,7 @@ page('index.html', '홈', ('상담실의 판결', '선생님 안내센터', '학
 <a class="card" href="cases.html"><img class="ico" src="../assets/parent_B_normal.png" alt=""><b>케이스 도감</b><span>12개 케이스, 학부모 4유형, 학생 성향 4가지, 난이도.</span><span class="go">도감 펼치기 →</span></a>
 <a class="card" href="report.html"><img class="ico" src="../assets/ev_trend.png" alt=""><b>채점과 리포트</b><span>10점 채점표, 금지 멘트, 결과 이미지, 상담 노트로 복기하기.</span><span class="go">채점 기준 보기 →</span></a>
 <a class="card" href="faq.html"><img class="ico" src="../assets/ev_msg.png" alt=""><b>자주 묻는 질문</b><span>막혔을 때, 기록이 안 보일 때, 휴대폰에서 할 때.</span><span class="go">FAQ 보기 →</span></a>
+<a class="card" href="contact.html"><img class="ico" src="../assets/ev_homework.png" alt=""><b>문의 · 제보</b><span>문의, 오류 제보, 아이디어와 별점을 남기고 답변을 확인해요.</span><span class="go">남기러 가기 →</span></a>
 <a class="card" href="../admin.html"><img class="ico" src="../assets/mentor_normal.png" alt=""><b>관리자</b><span>원장님·실장님 전용. 선생님별 이용 기록과 점수를 봐요.</span><span class="go">관리자 페이지 →</span></a>
 </div>
 
@@ -340,6 +363,27 @@ faq = [
 faqh = ''.join(f'<details><summary>{q}</summary><div>{a}</div></details>' for q, a in faq)
 page('faq.html', '자주 묻는 질문', ('자주 묻는 질문', '', ''), f"""
 {faqh}
-<div class="note">여기 없는 문제는 게임 첫 화면의 <b>📝 게시판</b>에 "오류 · 아이디어"로 남겨 주세요. 관리자가 확인해요.</div>
+<div class="note">여기 없는 문제는 <a href="contact.html"><b>문의 · 제보</b></a>에 남겨 주세요. 관리자가 확인하고 답변을 달아요.</div>
 """)
 print('ok', len(eps))
+
+# ---------------------------------------------------------------- 문의·제보
+page('contact.html', '문의·제보', ('문의 · 제보', '문의 · 오류 제보 · 아이디어', ''), """
+<div class="note">문의를 남길 때는 <b>선생님 실명</b>과 <b>코치 이름</b>(게임 속 코치 아이디)을 꼭 적어 주세요. 같은 이름 두 개로 아래 <b>내 문의 내역</b>에서 답변을 확인해요.</div>
+<div class="form" id="form">
+<div class="row"><label>종류 <i>*</i></label><div class="kinds" id="kinds"><button type="button" data-k="문의" class="on">문의</button><button type="button" data-k="오류 제보">오류 제보</button><button type="button" data-k="아이디어">아이디어</button></div></div>
+<div class="row"><label for="teacher">선생님 실명 <i>*</i></label><input id="teacher" maxlength="6" placeholder="예: 김지운" autocomplete="name"></div>
+<div class="row"><label for="coach">코치 이름 <i id="coachReq">*</i></label><input id="coach" maxlength="8" placeholder="게임에서 쓰는 코치 이름 (예: 다온)"></div>
+<div class="row"><label for="case">관련 케이스</label><select id="case"><option value="">선택 안 함</option></select></div>
+<div class="row" id="ratingRow"><label>별점</label><div class="stars" id="stars"></div></div>
+<div class="row"><label for="title">제목</label><input id="title" maxlength="60" placeholder="한 줄로 적어 주세요"></div>
+<div class="row"><label for="content">내용 <i>*</i></label><textarea id="content" maxlength="2000" placeholder=""></textarea></div>
+<div class="row"><span></span><div><button class="btn gold" id="send" type="button">보내기</button><div class="msg" id="msg"></div></div></div>
+</div>
+
+<h2>내 문의 내역</h2>
+<p>위에 적은 <b>선생님 실명</b>과 <b>코치 이름</b>이 둘 다 맞는 글만 보여요.</p>
+<div class="btns"><button class="btn" id="load" type="button">내 문의 내역 불러오기</button></div>
+<div id="mine"></div>
+""", scripts='<script src="../js/config.js?v=2"></script><script src="../js/episodes.js?v=2"></script><script src="contact.js?v=1"></script>')
+print('contact ok')

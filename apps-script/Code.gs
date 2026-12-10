@@ -15,6 +15,7 @@
  * 시트
  * - 플레이기록: 판결이 날 때마다 한 줄. 랭킹은 여기서 계산합니다.
  * - 게시판: 후기 · 서비스 평가 · 오류/아이디어. 글을 숨기려면 "숨김" 칸에 Y를 적으세요.
+ * - 문의: 안내센터에서 남긴 문의 · 오류 제보 · 아이디어(별점). 관리자 페이지에서 처리 상태와 답변을 적습니다.
  * - 접속기록: 접속 · 상담 시작 · 중도 종료(quit) · 이탈(leave) · 복귀(return). 관리자 페이지가 씁니다.
  *
  * 관리자 페이지 (admin.html)
@@ -80,6 +81,25 @@ const EVENT_COLUMNS = [
   ['device', '기기']
 ];
 const EVENT_TYPES = ['visit', 'start', 'quit', 'leave', 'return'];
+
+const INQ_SHEET = '문의';
+const INQ_COLUMNS = [
+  ['time', '시간'],
+  ['id', '번호'],
+  ['kind', '종류'],
+  ['teacherName', '선생님 이름'],
+  ['coachName', '코치 이름'],
+  ['caseKey', '관련 케이스'],
+  ['rating', '별점'],
+  ['title', '제목'],
+  ['content', '내용'],
+  ['device', '기기'],
+  ['status', '처리 상태'],
+  ['answer', '답변'],
+  ['answeredAt', '답변 시간']
+];
+const INQ_KINDS = ['문의', '오류 제보', '아이디어'];
+const NAME_RE = /^[가-힣]{2,6}$/;
 
 const BOARD_COLUMNS = [
   ['time', '시간'],
@@ -153,7 +173,40 @@ function doPost(e) {
     const lock = LockService.getScriptLock();
     lock.waitLock(5000);
     try {
-      if (data.type === 'event') {
+      if (data.type === 'inquiry') {
+        const kind = String(data.kind || '');
+        const teacher = String(data.teacherName || '').replace(/\s/g, '');
+        const coach = String(data.coachName || '').trim();
+        if (INQ_KINDS.indexOf(kind) < 0) return json_({ ok: false, error: 'kind' });
+        if (!NAME_RE.test(teacher)) return json_({ ok: false, error: 'teacherName' });
+        if (kind === '문의' && !coach) return json_({ ok: false, error: 'coachName' });
+        if (!String(data.content || '').trim()) return json_({ ok: false, error: 'content' });
+        const sh = getSheet_(INQ_SHEET, INQ_COLUMNS);
+        const rating = Math.max(0, Math.min(5, Math.round(Number(data.rating) || 0)));
+        sh.appendRow(INQ_COLUMNS.map(([key]) => {
+          if (key === 'time') return new Date();
+          if (key === 'id') return clip_(data.id, 40);
+          if (key === 'teacherName') return teacher;
+          if (key === 'rating') return rating || '';
+          if (key === 'content') return clip_(data.content, 2000);
+          if (key === 'status') return '접수';
+          if (key === 'answer' || key === 'answeredAt') return '';
+          return clip_(data[key], 100);
+        }));
+      } else if (data.type === 'inquiryAnswer') {
+        if (!isAdmin_(data.key)) return json_({ ok: false, error: 'admin-key' });
+        const sh = getSheet_(INQ_SHEET, INQ_COLUMNS);
+        const last = sh.getLastRow();
+        if (last < 2) return json_({ ok: false, error: 'notfound' });
+        const ids = sh.getRange(2, 2, last - 1, 1).getValues();
+        let row = -1;
+        for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(data.id)) row = i + 2;
+        if (row < 0) return json_({ ok: false, error: 'notfound' });
+        const col = k => INQ_COLUMNS.findIndex(c => c[0] === k) + 1;
+        sh.getRange(row, col('status')).setValue(clip_(data.status || '접수', 20));
+        sh.getRange(row, col('answer')).setValue(clip_(data.answer, 2000));
+        sh.getRange(row, col('answeredAt')).setValue(String(data.answer || '').trim() ? new Date() : '');
+      } else if (data.type === 'event') {
         if (EVENT_TYPES.indexOf(data.event) < 0) return json_({ ok: false, error: 'event' });
         const sh = getSheet_(EVENT_SHEET, EVENT_COLUMNS);
         sh.appendRow(EVENT_COLUMNS.map(([key]) => {
@@ -197,6 +250,7 @@ function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.action === 'admin') return json_(admin_(p.key));
   if (p.token !== TOKEN) return json_({ ok: false, error: 'token' });
+  if (p.action === 'myInquiries') return json_(myInquiries_(p.name, p.coach));
   const action = p.action || 'records';
   if (action === 'ranking') return json_(ranking_(p.case || 'all', p.name));
   if (action === 'board') return json_(board_());
@@ -271,6 +325,22 @@ function board_() {
   return { ok: true, count: posts.length, rated: rated.length, avg: avg, posts: posts.slice(0, 100) };
 }
 
+/** 내 문의 내역: 선생님 이름 + 코치 이름이 둘 다 맞는 글만 */
+function myInquiries_(name, coach) {
+  name = String(name || '').replace(/\s/g, ''); coach = String(coach || '').trim();
+  if (!NAME_RE.test(name) || !coach) return { ok: false, error: 'need-name' };
+  const rows = readRows_(INQ_SHEET, INQ_COLUMNS)
+    .filter(o => String(o.teacherName) === name && String(o.coachName).trim() === coach)
+    .reverse()
+    .map(o => ({ time: o.time, kind: o.kind, title: o.title, content: o.content, rating: o.rating, caseKey: o.caseKey, status: o.status, answer: o.answer, answeredAt: o.answeredAt }));
+  return { ok: true, rows: rows };
+}
+
+function isAdmin_(key) {
+  const real = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
+  return !!real && String(key || '') === real;
+}
+
 /** 관리자: 스크립트 속성 ADMIN_KEY와 맞을 때만 실명 포함 전체 기록 */
 function admin_(key) {
   const real = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
@@ -284,7 +354,8 @@ function admin_(key) {
     now: new Date().toISOString(),
     plays: readRows_(SHEET_NAME, COLUMNS),
     events: readRows_(EVENT_SHEET, EVENT_COLUMNS),
-    board: readRows_(BOARD_SHEET, BOARD_COLUMNS)
+    board: readRows_(BOARD_SHEET, BOARD_COLUMNS),
+    inquiries: readRows_(INQ_SHEET, INQ_COLUMNS)
   };
 }
 
@@ -293,4 +364,5 @@ function setup() {
   getSheet_(SHEET_NAME, COLUMNS);
   getSheet_(BOARD_SHEET, BOARD_COLUMNS);
   getSheet_(EVENT_SHEET, EVENT_COLUMNS);
+  getSheet_(INQ_SHEET, INQ_COLUMNS);
 }

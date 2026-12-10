@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>문의·제보 · 상담실의 판결 안내센터</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="support.css?v=1">
+</head>
+<body>
+<header class="top">
+<a class="brand" href="index.html"><img src="../assets/ev_roadmap.png" alt="">상담실의 판결 <span class="help">HELP</span></a>
+<nav><a href="index.html">홈</a><a href="start.html">처음 시작하기</a><a href="play.html">상담 진행법</a><a href="cases.html">케이스 도감</a><a href="report.html">채점과 리포트</a><a href="faq.html">자주 묻는 질문</a><a href="contact.html" class=on>문의·제보</a></nav>
+</header>
+<section class="hero sm"><div><h1>문의 · 제보</h1><div class="sub">문의 · 오류 제보 · 아이디어</div></div></section>
+<main>
+
+<div class="note">문의를 남길 때는 <b>선생님 실명</b>과 <b>코치 이름</b>(게임 속 코치 아이디)을 꼭 적어 주세요. 같은 이름 두 개로 아래 <b>내 문의 내역</b>에서 답변을 확인해요.</div>
+<div class="form" id="form">
+<div class="row"><label>종류 <i>*</i></label><div class="kinds" id="kinds"><button type="button" data-k="문의" class="on">문의</button><button type="button" data-k="오류 제보">오류 제보</button><button type="button" data-k="아이디어">아이디어</button></div></div>
+<div class="row"><label for="teacher">선생님 실명 <i>*</i></label><input id="teacher" maxlength="6" placeholder="예: 김지운" autocomplete="name"></div>
+<div class="row"><label for="coach">코치 이름 <i id="coachReq">*</i></label><input id="coach" maxlength="8" placeholder="게임에서 쓰는 코치 이름 (예: 다온)"></div>
+<div class="row"><label for="case">관련 케이스</label><select id="case"><option value="">선택 안 함</option></select></div>
+<div class="row" id="ratingRow"><label>별점</label><div class="stars" id="stars"></div></div>
+<div class="row"><label for="title">제목</label><input id="title" maxlength="60" placeholder="한 줄로 적어 주세요"></div>
+<div class="row"><label for="content">내용 <i>*</i></label><textarea id="content" maxlength="2000" placeholder=""></textarea></div>
+<div class="row"><span></span><div><button class="btn gold" id="send" type="button">보내기</button><div class="msg" id="msg"></div></div></div>
+</div>
+
+<h2>내 문의 내역</h2>
+<p>위에 적은 <b>선생님 실명</b>과 <b>코치 이름</b>이 둘 다 맞는 글만 보여요.</p>
+<div class="btns"><button class="btn" id="load" type="button">내 문의 내역 불러오기</button></div>
+<div id="mine"></div>
+
+</main>
+<script src="../js/config.js?v=2"></script><script src="../js/episodes.js?v=2"></script><script src="contact.js?v=1"></script>
+<footer>
+<div><a href="../">게임 입장</a> · <a href="faq.html">자주 묻는 질문</a> · <a href="../admin.html">관리자</a></div>
+<div style="margin-top:8px">접속 비밀번호는 이 사이트에 없어요. 원장님·실장님께 받아 주세요. · 상상진학연구소</div>
+</footer>
+</body>
+</html>
