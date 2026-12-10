@@ -544,7 +544,7 @@
           h('span', { class: 'muted' }, fmtDT(q.time) + ' · ' + (q.device || '')), h('span', { class: 'tag ' + stCls }, q.status || '접수')),
         q.title ? h('div', { style: 'font-weight:700;margin-top:6px' }, q.title) : null,
         h('div', { style: 'white-space:pre-wrap;margin:6px 0 10px' }, q.content),
-        h('div', { style: 'display:grid;grid-template-columns:120px 1fr 80px;gap:8px;align-items:start' }, st, ta, btn)));
+        h('div', { class: 'ans-row' }, st, ta, btn)));
     }
     main.append(box);
   }

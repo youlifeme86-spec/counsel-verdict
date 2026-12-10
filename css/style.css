@@ -17,10 +17,10 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #0d1124; }
+html, body { margin: 0; height: 100%; background: #0d1124; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color: var(--ink); }
 button { font-family: inherit; cursor: pointer; }
-#app { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+#app { width: 100%; height: 100vh; height: var(--vh, 100dvh); display: flex; align-items: center; justify-content: center; }
 
 .stage {
   position: relative;
@@ -30,6 +30,9 @@ button { font-family: inherit; cursor: pointer; }
   overflow: hidden;
   background: linear-gradient(160deg, #7aa7d9 0%, #c9dcef 55%, #e8d3b0 100%);
   user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* ---------- 이미지 자리표시 ---------- */
@@ -67,7 +70,7 @@ button { font-family: inherit; cursor: pointer; }
   font-size: 0.9em; font-weight: 700; padding: 0.55em 1.2em; border-radius: 0.6em;
   transition: transform .08s, background .15s;
 }
-.btn:hover { transform: translateY(-0.08em); }
+@media (hover: hover) { .btn:hover { transform: translateY(-0.08em); } }
 .btn:disabled { opacity: .4; cursor: default; transform: none; }
 .btn.ghost { background: #fff; color: var(--navy); }
 .btn.gold { background: var(--gold); border-color: #b57d12; color: var(--ink); }
@@ -223,7 +226,7 @@ input.text {
   text-align: left; background: rgba(251,243,223,.97); border: 0.15em solid var(--navy); border-radius: 0.7em;
   padding: 0.7em 1em; font-size: 0.95em; font-weight: 600; color: var(--ink); line-height: 1.45;
 }
-.choice-box button:hover { background: #fff; border-color: var(--maroon); }
+@media (hover: hover) { .choice-box button:hover { background: #fff; border-color: var(--maroon); } }
 
 .file-box {
   width: 80%; max-height: 86%; overflow-y: auto; background: var(--cream); border: 0.15em solid var(--line);
@@ -239,7 +242,7 @@ input.text {
 .ev-card .ev-img { width: 100%; height: 5.5em; object-fit: contain; }
 .ev-card .ev-img.ph { font-size: 0.8em; }
 .ev-card b { display: block; margin: 0.3em 0 0.15em; color: var(--navy); }
-.ev-card.pick:hover { border-color: var(--maroon); }
+@media (hover: hover) { .ev-card.pick:hover { border-color: var(--maroon); } }
 .ev-card.on { border-color: var(--maroon); background: #fff4f4; }
 .ev-card.off { opacity: .55; border-style: dashed; }
 .kw-list { display: flex; flex-wrap: wrap; gap: 0.4em; }
@@ -362,7 +365,7 @@ img.avatar { object-fit: cover; object-position: 50% 16%; }
 .rank-grid { display: grid; grid-template-columns: auto repeat(4, 3.6em); gap: 0.3em; align-items: center; }
 .rk-h { font-size: 0.62em; font-weight: 800; color: var(--navy); text-align: center; }
 .rk-cell { border: 0.1em solid #cfc6ad; background: #fff; border-radius: 0.4em; padding: 0.45em 0; font-size: 0.7em; font-weight: 700; cursor: pointer; color: var(--ink); }
-.rk-cell:hover, .rank-all:hover { border-color: var(--navy); }
+@media (hover: hover) { .rk-cell:hover, .rank-all:hover { border-color: var(--navy); } }
 .rank-body { flex: 1; min-width: 0; }
 table.rank td:first-child { font-weight: 900; text-align: center; width: 3em; }
 table.rank tr.mine td { background: #fff1c9; font-weight: 800; }
@@ -425,3 +428,13 @@ table.rank tr.mine td { background: #fff1c9; font-weight: 800; }
 
 .who-line { margin-top: 0.8em; font-size: 0.75em; color: var(--navy); background: rgba(251,243,223,.95); border: 0.1em solid var(--navy); border-radius: 999px; padding: 0.3em 1em; }
 .who-line a { color: var(--maroon); font-weight: 700; }
+
+/* ---------- 휴대폰 세로 안내 ---------- */
+#rotate-tip { position: fixed; inset: 0; z-index: 999; background: rgba(13,17,36,.94); display: flex; align-items: center; justify-content: center; padding: 24px; }
+#rotate-tip .rt-box { background: #fbf3df; border: 3px solid #1b2340; border-radius: 18px; padding: 24px 20px; max-width: 320px; text-align: center; color: #1a1d29; font-size: 16px; line-height: 1.55; }
+#rotate-tip .rt-icon { font-size: 44px; margin-bottom: 6px; }
+#rotate-tip b { font-size: 19px; color: #1b2340; }
+#rotate-tip p { margin: 10px 0 0; }
+#rotate-tip .rt-small { font-size: 13.5px; color: #6b6658; }
+#rotate-tip button { margin-top: 16px; border: 2px solid #1b2340; background: #fff; color: #1b2340; border-radius: 999px; padding: 9px 18px; font: inherit; font-size: 14px; font-weight: 700; }
+.stage input, .stage textarea, .modal input, .modal textarea { -webkit-user-select: text; user-select: text; }

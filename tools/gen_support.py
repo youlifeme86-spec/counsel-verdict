@@ -84,7 +84,9 @@ a.card:hover{transform:translateY(-2px)}
 table{border-collapse:collapse;width:100%;background:#fff;border:2px solid var(--navy);border-radius:12px;overflow:hidden;font-size:15px}
 th,td{padding:10px 12px;border-bottom:1px solid #eee3c6;text-align:left;vertical-align:top}
 th{background:var(--navy);color:#fff;font-weight:700}
-.tbl{overflow-x:auto;margin:10px 0}
+.tbl{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:10px 0}
+@media (max-width:560px){.tbl table{min-width:540px;font-size:14px}th,td{padding:8px 9px}}
+@media (pointer:coarse){input,select,textarea{font-size:16px!important}}
 .tag{display:inline-block;font-size:12.5px;font-weight:800;border-radius:999px;padding:1px 9px;white-space:nowrap}
 .t-Good{background:#e3f4e8;color:var(--good)}.t-So-so{background:#fdf1da;color:#a86a00}.t-Bad{background:#fbe3e3;color:var(--bad)}
 .steps{counter-reset:s;padding:0;margin:0}
@@ -122,7 +124,7 @@ def page(fname, title, hero, body, small=True, scripts=''):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · 상담실의 판결 안내센터</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="support.css?v=1">
+<link rel="stylesheet" href="support.css?v=2">
 </head>
 <body>
 <header class="top">

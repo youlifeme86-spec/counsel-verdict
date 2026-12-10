@@ -61,12 +61,48 @@
   const colloquial = name => (hasBatchim(name) ? name + '이' : name);
 
   /* ---------------------------------------------------- 화면 배율 */
+  // 휴대폰 세로 화면에서는 무대가 너무 작아져 가로로 돌리라는 안내를 띄웁니다.
+  let rotateDismissed = false;
   function fit() {
-    const u = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    const vv = window.visualViewport;
+    const w = window.innerWidth, ht = vv ? Math.min(window.innerHeight, vv.height) : window.innerHeight;
+    const u = Math.min(w / 1280, ht / 720);
     document.documentElement.style.setProperty('--u', u.toFixed(4));
+    document.documentElement.style.setProperty('--vh', ht + 'px');
+    const phonePortrait = w < ht && Math.min(screen.width, screen.height) < 600 && w < 600;
+    let tip = document.getElementById('rotate-tip');
+    if (phonePortrait && !rotateDismissed) {
+      if (!tip) {
+        tip = document.createElement('div');
+        tip.id = 'rotate-tip';
+        tip.innerHTML = '<div class="rt-box"><div class="rt-icon">📱↻</div><b>휴대폰을 가로로 돌려 주세요</b>' +
+          '<p>상담 화면은 가로에 맞춰져 있어요.<br>세로로 두면 글씨가 너무 작아져요.</p>' +
+          '<p class="rt-small">화면 자동 회전이 꺼져 있다면 켜 주세요.</p>' +
+          '<button type="button">세로로 그냥 볼게요</button></div>';
+        tip.querySelector('button').onclick = () => { rotateDismissed = true; tip.remove(); };
+        document.body.appendChild(tip);
+      }
+    } else if (tip) tip.remove();
   }
   window.addEventListener('resize', fit);
+  window.addEventListener('orientationchange', () => setTimeout(fit, 250));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
   fit();
+
+  // 전체 화면(안드로이드·아이패드 등 지원 기기만)
+  const fsEl = document.documentElement;
+  const canFullscreen = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen) &&
+    (document.fullscreenEnabled || document.webkitFullscreenEnabled) && matchMedia('(pointer: coarse)').matches;
+  function toggleFullscreen() {
+    const cur = document.fullscreenElement || document.webkitFullscreenElement;
+    try {
+      if (cur) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else {
+        const r = (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl);
+        if (r && r.then) r.then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }).catch(() => {});
+      }
+    } catch (e) {}
+  }
 
   /* ---------------------------------------------------- 상태 */
   const saved = store.get('counsel-profile', {});
@@ -306,7 +342,8 @@
         h('button', { class: 'btn ghost', onclick: () => noteScreen() }, '📒 상담 노트'),
         h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '🏆 랭킹'),
         h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '📝 게시판'),
-        h('a', { class: 'btn ghost', href: 'support/', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '❓ 안내')
+        h('a', { class: 'btn ghost', href: 'support/', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '❓ 안내'),
+        canFullscreen ? h('button', { class: 'btn ghost', onclick: toggleFullscreen }, '⛶ 전체 화면') : null
       ),
       P.teacherName ? h('div', { class: 'who-line' }, `${P.teacherName} 선생님으로 기록돼요 · `,
         h('a', { href: '#', onclick: e => { e.preventDefault(); gateScreen(true); } }, '다른 선생님이세요?')) : null
