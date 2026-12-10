@@ -4,8 +4,8 @@
 
    대본 안에서 쓰는 치환 표시
    {S}        학생 이름 (구어형: 민준 → 민준이, 지우 → 지우)  예) "{S}가", "{S}는"
-   {grade}    새 학년 (예비 초5~6, 예비 고1 등)
-   {adv}      학년별 선행 과목 (공통수학1 등)
+   {grade}    학년 (초2 / 중3)
+   {adv}      학년·과목별 선행 (공통수학1, 3학년 1학기 수학 등)
    {subjects} 학생 수준별 과목 수 (2~4과목 등)
    {style}    학생 성향 이름 (MBTI 키워드: EP형·IJ형·ST형·NF형)
    {plan}     성향에 맞는 계획 방식 (예비일을 넣은 주간 계획 등)
@@ -52,12 +52,8 @@ window.COMMON = {
     NF: { label: 'NF형', plan: '목표를 먼저 함께 정하는 계획', axis: '직관·감정', desc: '의미를 먼저 보고, 칭찬과 관계에서 힘을 얻는 아이' }
   },
   grades: {
-    e34: { label: '예비 초3~4', adv: '다음 학년 수학', elem: true },
-    e56: { label: '예비 초5~6', adv: '다음 학년 수학', elem: true },
-    m1: { label: '예비 중1', adv: '중1 수학' },
-    m23: { label: '예비 중2~3', adv: '다음 학년 수학' },
-    h1: { label: '예비 고1', adv: '공통수학1' },
-    h23: { label: '예비 고2~3', adv: '선택과목 수학' }
+    e2: { label: '초2', adv: { kor: '3학년 1학기 국어', eng: '다음 단계 리딩북', math: '3학년 1학기 수학' } },
+    m3: { label: '중3', adv: { kor: '공통국어1', eng: '공통영어1', math: '공통수학1', sci: '통합과학1', soc: '통합사회1' } }
   },
   difficulties: {
     casual: { label: '캐주얼', start: 5, penalty: 0.5, hints: 99, events: 0, blind: false },
