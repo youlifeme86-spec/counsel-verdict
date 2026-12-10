@@ -272,7 +272,8 @@
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: () => noteScreen() }, '📒 상담 노트'),
         h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '🏆 랭킹'),
-        h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '📝 게시판')
+        h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '📝 게시판'),
+        h('a', { class: 'btn ghost', href: 'support/', target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, '❓ 안내')
       ),
       P.teacherName ? h('div', { class: 'who-line' }, `${P.teacherName} 선생님으로 기록돼요 · `,
         h('a', { href: '#', onclick: e => { e.preventDefault(); gateScreen(true); } }, '다른 선생님이세요?')) : null
