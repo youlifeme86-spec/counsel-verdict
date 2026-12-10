@@ -388,3 +388,27 @@ table.rank tr.mine td { background: #fff1c9; font-weight: 800; }
 .post-case { background: #eef0fa; color: var(--navy); border-radius: 0.4em; padding: 0.1em 0.5em; font-size: 0.9em; font-weight: 700; }
 .post-text { margin: 0.4em 0 0; font-size: 0.85em; white-space: pre-wrap; line-height: 1.55; }
 .post-idea { margin-top: 0.4em; background: #fff6e0; border-left: 0.25em solid var(--gold); padding: 0.4em 0.6em; font-size: 0.8em; white-space: pre-wrap; line-height: 1.5; }
+
+/* ---------- 리포트 하단 · 상담 노트 · 결과 이미지 · 입장 ---------- */
+.report-foot { margin-top: 0.6em; display: flex; flex-direction: column; gap: 0.4em; }
+.linkish { border: none; background: none; color: var(--navy); font: inherit; font-size: 0.78em; font-weight: 700; text-decoration: underline; cursor: pointer; padding: 0 0.2em; }
+.report-foot .row { gap: 0.5em; font-size: 0.95em; }
+.review-tag { background: var(--navy); color: #fff; border-radius: 0.4em; padding: 0.15em 0.6em; font-size: 0.75em; font-weight: 800; }
+.btn.mini { font-size: 0.85em; padding: 0.2em 0.7em; }
+.note-sum { font-size: 0.85em; font-weight: 700; color: var(--navy); margin: 0.5em 0 0; }
+.note-grid { display: grid; grid-template-columns: auto repeat(4, 5.6em); gap: 0.35em; align-items: center; flex: 0 0 auto; }
+.note-cell { border: 0.12em solid #cfc6ad; background: #fff; border-radius: 0.5em; padding: 0.45em 0.2em; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 0.1em; color: var(--ink); }
+.note-cell b { font-size: 0.78em; }
+.note-cell small { font-size: 0.62em; font-weight: 700; }
+.note-cell.none small { color: #9a937f; }
+.note-cell.success { background: #e5f5ea; border-color: #7cc596; }
+.note-cell.hold { background: #fff4dc; border-color: #e8be6a; }
+.note-cell.fail { background: #fde8e8; border-color: #e39a9a; }
+.note-cell.on { outline: 0.18em solid var(--navy); outline-offset: 0.05em; }
+.note-detail { flex: 1; min-width: 0; font-size: 0.95em; }
+.note-detail p { font-size: 0.82em; }
+.img-modal { width: 56em; }
+.result-img { display: block; width: 100%; border-radius: 0.6em; margin: 0.5em 0; box-shadow: 0 0.2em 0.6em rgba(0,0,0,.2); }
+.gate { background: rgba(251,243,223,.96); border: 0.15em solid var(--navy); border-radius: 1em; padding: 1.2em 1.8em; text-align: center; margin-top: 1em; }
+.gate b { font-size: 1.1em; color: var(--navy); }
+.gate p { font-size: 0.85em; margin: 0.4em 0 0.8em; }

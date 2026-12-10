@@ -114,6 +114,9 @@ function maskName_(name) {
   return ch[0] + '*'.repeat(ch.length - 2) + ch[ch.length - 1];
 }
 
+/** '테스트'로 시작하는 이름(테스트 아이디)은 랭킹에서 뺍니다. 기록은 시트에 그대로 남습니다. */
+function isTest_(name) { return /^테스트/.test(String(name || '').trim()); }
+
 function teacherOf_(r) { return String(r.teacherName || r.coachName || '').trim(); }
 
 /* ------------------------------------------------ 쓰기 */
@@ -192,7 +195,7 @@ function ranking_(caseKey, me) {
   const best = {};
   rows.forEach(r => {
     const t = teacherOf_(r), c = String(r.caseKey || '');
-    if (!t || !c || (caseKey !== 'all' && c !== caseKey)) return;
+    if (!t || !c || isTest_(t) || (caseKey !== 'all' && c !== caseKey)) return;
     const k = t + '|' + c;
     if (!best[k] || cmpRec_(r, best[k]) < 0) best[k] = r;
   });

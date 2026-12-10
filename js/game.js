@@ -213,6 +213,7 @@
         h('button', { class: 'btn ghost big', onclick: recordsScreen }, '기록 보기')
       ),
       h('div', { class: 'row' },
+        h('button', { class: 'btn ghost', onclick: () => noteScreen() }, '📒 상담 노트'),
         h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '🏆 랭킹'),
         h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '📝 게시판')
       )
@@ -1075,8 +1076,8 @@
     ];
   }
 
-  function timelineSvg() {
-    const pts = S.timeline;
+  function timelineSvg(pts) {
+    pts = pts || S.timeline;
     const W = 520, H = 170, L = 34, R = 12, T = 14, B = 26;
     const x = i => L + (pts.length === 1 ? 0 : i * (W - L - R) / (pts.length - 1));
     const y = v => T + (10 - v) * (H - T - B) / 10;
@@ -1148,56 +1149,102 @@
     return postSheet(rec);
   }
 
+  /* 한 판의 결과를 그대로 다시 그릴 수 있게 묶어 둠 (상담 노트 · 세이브 파일용) */
+  function makePlay(verdict, rubric, rec) {
+    return {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      time: rec.time, teacherName: P.teacherName, caseKey: rec.caseKey,
+      epNo: S.ep.no, epTitle: S.ep.title, result: S.ep.result, parent: S.ep.parent,
+      verdict, total: rec.total, trust: S.trust, rubric: rubric.map(r => r.slice(0, 3)),
+      ngs: S.ngs.map(n => ({ phase: n.phase, label: n.label, text: n.text })),
+      timeline: S.timeline.map(t => ({ label: t.label, trust: t.trust })),
+      roadText: S.roadText, durationSec: rec.durationSec, difficulty: rec.difficulty,
+      coachName: rec.coachName, studentName: rec.studentName, grade: rec.grade, level: rec.level, style: rec.style,
+      setup: { gender: P.gender, coachName: P.coachName, studentName: P.studentName, level: P.level, style: P.style, grade: P.grade, result: S.ep.result, parent: S.ep.parent, difficulty: P.difficulty }
+    };
+  }
+
+  const VLABEL = { success: '재등록', hold: '보류', fail: '휴회' };
+
+  function renderReport(play, opts) {
+    const panel = h('div', { class: 'panel' });
+    const table = h('table', { class: 'rubric' }, h('tr', null, h('th', null, '항목'), h('th', null, '점수'), h('th', null, '근거')));
+    for (const [name, pts, why] of play.rubric) table.append(h('tr', null, h('td', null, name), h('td', { class: 'pts' }, `${pts} / 2`), h('td', null, why)));
+    const ngBox = h('div');
+    if (play.ngs.length) for (const n of play.ngs) ngBox.append(h('div', { class: 'ng-item' }, h('b', null, `[${n.phase}] ${n.label}`), ' — ', `“${n.text}”`));
+    else ngBox.append(h('p', { style: 'font-size:.8em' }, '금지 멘트 없음. 훌륭해요.'));
+    const copyBtn = h('button', {
+      class: 'btn ghost', onclick: async () => {
+        try { await navigator.clipboard.writeText(play.roadText); copyBtn.textContent = '복사됨'; } catch (e) { copyBtn.textContent = '복사 실패'; }
+      }
+    }, '브리핑 문장 복사');
+    const parent = COM.parents[play.parent];
+    panel.append(
+      h('div', { class: 'report-head' },
+        opts.review ? h('span', { class: 'review-tag' }, `복기 · ${fmtDate(play.time)}`) : null,
+        h('h2', { style: 'margin:0' }, `제${play.epNo}화 「${play.epTitle}」 리포트`),
+        h('span', { class: 'badge ' + play.verdict }, VLABEL[play.verdict]),
+        h('div', { class: 'spacer' }),
+        h('span', { class: 'score-big' }, `${play.total}`), h('span', null, ' / 10')),
+      h('p', { style: 'font-size:.8em;color:#555;margin:.2em 0' }, `${play.coachName} 코치 · ${play.studentName} (${play.grade}, ${play.level}, ${play.style}) · ${parent.type} ${parent.name} · ${play.difficulty} · ${fmtDur(play.durationSec)}`),
+      h('div', { class: 'two-col' },
+        h('div', null, h('h3', null, '연수 채점 기준 10점'), table,
+          h('h3', null, '금지 멘트'), ngBox),
+        h('div', null, h('h3', null, '장면별 신뢰 변화'), h('div', { class: 'timeline' }, timelineSvg(play.timeline)),
+          h('h3', null, '완성한 로드맵 브리핑'), h('div', { class: 'road-final' }, play.roadText),
+          h('div', { class: 'row', style: 'margin-top:.4em' }, copyBtn))),
+      opts.footer);
+    return panel;
+  }
+
   function reportScreen(verdict) {
     const rubric = scoreRubric();
     const rec = buildRecord(verdict, rubric);
+    const play = makePlay(verdict, rubric, rec);
+    savePlay(play);
     newStage('bg_office');
     stage.classList.add('report');
     const status = h('span', { class: 'save-status' }, '기록 저장 중…');
-    const panel = h('div', { class: 'panel' });
-    const vLabel = { success: '재등록', hold: '보류', fail: '휴회' }[verdict];
-
-    const table = h('table', { class: 'rubric' }, h('tr', null, h('th', null, '항목'), h('th', null, '점수'), h('th', null, '근거')));
-    for (const [name, pts, why] of rubric) table.append(h('tr', null, h('td', null, name), h('td', { class: 'pts' }, `${pts} / 2`), h('td', null, why)));
-
-    const ngBox = h('div');
-    if (S.ngs.length) for (const n of S.ngs) ngBox.append(h('div', { class: 'ng-item' }, h('b', null, `[${n.phase}] ${n.label}`), ' — ', `“${n.text}”`));
-    else ngBox.append(h('p', { style: 'font-size:.8em' }, '금지 멘트 없음. 훌륭해요.'));
-
-    const copyBtn = h('button', {
-      class: 'btn ghost', onclick: async () => {
-        try { await navigator.clipboard.writeText(S.roadText); copyBtn.textContent = '복사됨'; } catch (e) { copyBtn.textContent = '복사 실패'; }
-      }
-    }, '브리핑 문장 복사');
-
-    panel.append(
-      h('div', { class: 'report-head' },
-        h('h2', { style: 'margin:0' }, `제${S.ep.no}화 「${S.ep.title}」 리포트`),
-        h('span', { class: 'badge ' + verdict }, vLabel),
-        h('div', { class: 'spacer' }),
-        h('span', { class: 'score-big' }, `${rec.total}`), h('span', null, ' / 10')),
-      h('p', { style: 'font-size:.8em;color:#555' }, `${rec.coachName} 코치 · ${rec.studentName} (${rec.grade}, ${rec.level}, ${rec.style}) · ${rec.parentType} ${COM.parents[S.ep.parent].name} · ${rec.difficulty} · ${Math.floor(rec.durationSec / 60)}분 ${rec.durationSec % 60}초`),
-      h('div', { class: 'two-col' },
-        h('div', null, h('h3', null, '연수 채점 기준 10점'), table,
-          h('h3', null, '오늘 나온 금지 멘트'), ngBox),
-        h('div', null, h('h3', null, '장면별 신뢰 변화'), h('div', { class: 'timeline' }, timelineSvg()),
-          h('h3', null, '완성한 로드맵 브리핑'), h('div', { class: 'road-final' }, S.roadText),
-          h('div', { class: 'row', style: 'margin-top:.4em' }, copyBtn))),
-      h('div', { class: 'row', style: 'margin-top:1em' },
+    const footer = h('div', { class: 'report-foot' },
+      h('div', { class: 'row' },
         status, h('div', { class: 'spacer' }),
-        h('button', { class: 'btn ghost', onclick: () => feedbackModal(rec) }, '후기 남기기'),
-        h('button', { class: 'btn ghost', onclick: () => rankingScreen(rec.caseKey) }, '랭킹'),
-        h('button', { class: 'btn ghost', onclick: () => boardScreen() }, '게시판'),
+        h('button', { class: 'linkish', onclick: () => feedbackModal(rec) }, '후기 남기기'), '·',
+        h('button', { class: 'linkish', onclick: () => rankingScreen(rec.caseKey) }, '랭킹'), '·',
+        h('button', { class: 'linkish', onclick: () => boardScreen() }, '게시판')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn ghost', onclick: () => resultImageModal(play) }, '🖼 결과 이미지 저장'),
+        h('button', { class: 'btn ghost', onclick: exportSave }, '💾 세이브 파일 저장'),
+        h('button', { class: 'btn ghost', onclick: () => noteScreen(play.caseKey) }, '📒 상담 노트'),
+        h('div', { class: 'spacer' }),
         h('button', { class: 'btn ghost', onclick: caseScreen }, '다른 케이스'),
-        h('button', { class: 'btn gold', onclick: startGame }, '같은 케이스 다시'))
-    );
+        h('button', { class: 'btn gold', onclick: startGame }, '같은 케이스 다시')));
+    const panel = renderReport(play, { footer });
     stage.append(panel);
     sendRecord(rec).then(async r => {
-      status.textContent = r === 'sent' ? '기록을 구글 시트로 보냈어요.' : r === 'local' ? '이 브라우저에 기록했어요. (config.js에 Apps Script 주소를 넣으면 시트에 쌓여요)' : '시트 전송에 실패해 이 브라우저에만 기록했어요.';
+      status.textContent = r === 'sent' ? '기록을 구글 시트로 보냈어요.' : r === 'local' ? '이 브라우저에 기록했어요.' : '시트 전송에 실패해 이 브라우저에만 기록했어요.';
       const rk = await loadRanking(rec.caseKey);
       if (rk && rk.me && status.isConnected) status.textContent += ` · 이 케이스 랭킹 ${rk.me.rank}위 / ${rk.count}명`;
+      else if (isTestName(P.teacherName) && status.isConnected) status.textContent += ' · 테스트 아이디라 랭킹에는 오르지 않아요';
     });
     setTimeout(() => { if (panel.isConnected && !stage.querySelector('.modal-wrap')) feedbackModal(rec); }, 1500);
+  }
+
+  function reviewScreen(play) {
+    newStage('bg_office');
+    stage.classList.add('report');
+    const footer = h('div', { class: 'report-foot' },
+      h('div', { class: 'row' },
+        h('button', { class: 'btn ghost', onclick: () => resultImageModal(play) }, '🖼 결과 이미지 저장'),
+        h('button', { class: 'btn ghost', onclick: () => noteScreen(play.caseKey) }, '📒 상담 노트로'),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn gold', onclick: () => replayFrom(play.setup) }, '이 케이스 다시 하기')));
+    stage.append(renderReport(play, { review: true, footer }));
+  }
+
+  function replayFrom(setup) {
+    Object.assign(P, setup, { random: false });
+    store.set('counsel-profile', P);
+    startGame();
   }
 
   /* =========================================================
@@ -1280,7 +1327,7 @@
     const best = {};
     for (const r of rows) {
       const t = teacherOf(r), c = r.caseKey;
-      if (!t || !c || (caseKey !== 'all' && c !== caseKey)) continue;
+      if (!t || !c || isTestName(t) || (caseKey !== 'all' && c !== caseKey)) continue;
       const k = t + '|' + c;
       if (!best[k] || cmpRec(r, best[k]) < 0) best[k] = r;
     }
@@ -1486,6 +1533,256 @@
     });
   }
 
+
+  /* =========================================================
+     9. 세이브 · 상담 노트(복기) · 결과 이미지 · 입장 비밀번호
+     ========================================================= */
+  const isTestName = name => /^테스트/.test(String(name || '').trim());
+  const SAVE_KEY = 'counsel-save';
+  function loadSave() {
+    const d = store.get(SAVE_KEY, null);
+    return d && Array.isArray(d.plays) ? d : { app: 'counsel-verdict', version: 1, plays: [] };
+  }
+  function savePlay(play) {
+    const d = loadSave();
+    d.plays.unshift(play);
+    d.plays = d.plays.slice(0, 300);
+    store.set(SAVE_KEY, d);
+  }
+  function myPlays() {
+    const n = String(P.teacherName || '').trim();
+    return loadSave().plays.filter(p => !n || p.teacherName === n);
+  }
+  const ymd = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
+  const safeName = t => String(t || '').replace(/[^0-9A-Za-z가-힣_-]/g, '');
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: filename });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function exportSave() {
+    const plays = myPlays();
+    const data = { app: 'counsel-verdict', version: 1, exportedAt: new Date().toISOString(), teacherName: P.teacherName, profile: Object.assign({}, P, { random: false }), plays };
+    downloadBlob(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `상담실의판결_세이브_${safeName(P.teacherName) || '기록'}_${ymd()}.json`);
+    toast(`세이브 파일을 내려받았어요 (기록 ${plays.length}개)`, 'up');
+  }
+
+  function importSave(file, done) {
+    const fr = new FileReader();
+    fr.onload = () => {
+      try {
+        const data = JSON.parse(fr.result);
+        if (data.app !== 'counsel-verdict' || !Array.isArray(data.plays)) throw new Error('형식');
+        const d = loadSave();
+        const ids = new Set(d.plays.map(p => p.id));
+        const fresh = data.plays.filter(p => p && p.id && p.caseKey && !ids.has(p.id));
+        d.plays = fresh.concat(d.plays).sort((a, b) => new Date(b.time) - new Date(a.time)).slice(0, 300);
+        store.set(SAVE_KEY, d);
+        if (data.profile && !P.teacherName) { Object.assign(P, data.profile, { random: false }); store.set('counsel-profile', P); }
+        else if (data.teacherName && !P.teacherName) { P.teacherName = data.teacherName; store.set('counsel-profile', P); }
+        done(`세이브 파일에서 새 기록 ${fresh.length}개를 불러왔어요.`);
+      } catch (e) {
+        done('세이브 파일을 읽지 못했어요. 이 게임에서 내려받은 .json 파일인지 확인해 주세요.');
+      }
+    };
+    fr.readAsText(file);
+  }
+
+  function noteScreen(focusKey) {
+    newStage('bg_title');
+    BGM.play('title');
+    const plays = myPlays();
+    const byCase = {};
+    for (const p of plays) (byCase[p.caseKey] = byCase[p.caseKey] || []).push(p);
+    const best = k => (byCase[k] || []).slice().sort((a, b) => (b.total - a.total) || ((DIFF_W[b.difficulty] || 0) - (DIFF_W[a.difficulty] || 0)))[0];
+    const keys = Object.keys(EPS);
+    const cleared = keys.filter(k => (byCase[k] || []).some(p => p.verdict === 'success')).length;
+    const tried = keys.filter(k => byCase[k]).length;
+    let sel = focusKey && EPS[focusKey] ? focusKey : null;
+
+    const panel = h('div', { class: 'panel note' });
+    const grid = h('div', { class: 'note-grid' });
+    const detail = h('div', { class: 'note-detail' });
+    const msg = h('span', { class: 'save-status' });
+    const fileInput = h('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
+    fileInput.addEventListener('change', () => { const f = fileInput.files[0]; if (f) importSave(f, m => { noteScreen(sel); toast(m, 'up'); }); });
+
+    function drawGrid() {
+      grid.innerHTML = '';
+      grid.append(h('span'), ...['A', 'B', 'C', 'D'].map(p => h('span', { class: 'rk-h' }, `${COM.parents[p].type}`)));
+      for (const res of ['Good', 'So-so', 'Bad']) {
+        grid.append(h('span', { class: 'rk-h' }, COM.results[res]));
+        for (const pk of ['A', 'B', 'C', 'D']) {
+          const k = epKey(res, pk), ep = EPS[k], b = best(k);
+          grid.append(h('button', { class: 'note-cell' + (sel === k ? ' on' : '') + (b ? ' ' + b.verdict : ' none'), onclick: () => { sel = k; drawGrid(); drawDetail(); } },
+            h('b', null, `제${ep.no}화`),
+            h('small', null, b ? `${VLABEL[b.verdict]} ${b.total}점` : '미도전')));
+        }
+      }
+    }
+    function drawDetail() {
+      detail.innerHTML = '';
+      if (!sel) {
+        detail.append(h('h3', { style: 'margin-top:0' }, '복기하는 법'),
+          h('p', null, '왼쪽 표에서 케이스를 누르면 지난 리포트를 다시 볼 수 있어요. 아직 안 해 본 유형은 바로 도전할 수 있어요.'),
+          h('p', null, '기록은 이 브라우저에 자동으로 저장돼요. 다른 기기에서 이어 하려면 세이브 파일을 내려받아 그 기기에서 불러오세요.'));
+        const nextUntried = keys.map(k => EPS[k]).sort((a, b) => a.no - b.no).find(ep => !byCase[epKey(ep.result, ep.parent)]);
+        if (nextUntried) detail.append(h('button', { class: 'btn gold', onclick: () => challenge(epKey(nextUntried.result, nextUntried.parent)) }, `다음 미도전 케이스: 제${nextUntried.no}화 도전`));
+        return;
+      }
+      const ep = EPS[sel], list = byCase[sel] || [];
+      detail.append(h('h3', { style: 'margin-top:0' }, `제${ep.no}화 「${ep.title}」`),
+        h('p', { class: 'muted' }, `${COM.results[ep.result]} × ${COM.parents[ep.parent].type} · ${COM.parents[ep.parent].name}`));
+      if (!list.length) detail.append(h('p', null, '아직 이 유형은 상담해 보지 않았어요.'));
+      else {
+        const t = h('table', { class: 'records' }, h('tr', null, ...['날짜', '난이도', '판결', '총점', ''].map(x => h('th', null, x))));
+        for (const p of list) t.append(h('tr', null, h('td', null, fmtDate(p.time)), h('td', null, p.difficulty), h('td', null, VLABEL[p.verdict]), h('td', null, `${p.total} / 10`),
+          h('td', null, h('button', { class: 'btn ghost mini', onclick: () => reviewScreen(p) }, '리포트 보기'))));
+        detail.append(t);
+      }
+      detail.append(h('div', { class: 'row', style: 'margin-top:.8em' },
+        h('button', { class: 'btn gold', onclick: () => challenge(sel) }, list.length ? '이 케이스 다시 도전' : '이 케이스 도전하기')));
+    }
+    function challenge(k) {
+      const ep = EPS[k];
+      replayFrom({ result: ep.result, parent: ep.parent });
+    }
+
+    panel.append(
+      h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, '📒 상담 노트 · 복기'), h('div', { class: 'spacer' }),
+        h('button', { class: 'btn ghost', onclick: exportSave }, '💾 세이브 파일 저장'),
+        h('button', { class: 'btn ghost', onclick: () => fileInput.click() }, '📂 세이브 파일 불러오기'),
+        h('button', { class: 'btn ghost', onclick: titleScreen }, '처음으로')),
+      h('p', { class: 'note-sum' }, `${P.teacherName ? P.teacherName + ' 선생님 · ' : ''}12개 유형 중 도전 ${tried}개 · 재등록 ${cleared}개 · 상담 ${plays.length}회`),
+      h('div', { class: 'rank-layout' }, grid, detail), msg, fileInput);
+    stage.append(panel);
+    drawGrid(); drawDetail();
+  }
+
+  /* --- 결과 이미지 (캔버스로 직접 그림: 글꼴·이미지가 깨지지 않게) */
+  function loadImg(src) {
+    return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+  }
+  function wrapText(ctx, text, maxW) {
+    const lines = []; let line = '';
+    for (const ch of String(text)) {
+      if (ch === '\n') { lines.push(line); line = ''; continue; }
+      if (ctx.measureText(line + ch).width > maxW && line) { lines.push(line); line = ch.trim() ? ch : ''; }
+      else line += ch;
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+  async function drawResultCard(play) {
+    const W = 1200, H = 675, F = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+    try { await Promise.all(['400', '700', '900'].map(w => document.fonts.load(`${w} 20px Pretendard`))); } catch (e) {}
+    const [bg, coach, parentImg] = await Promise.all([
+      loadImg(ASSET + 'bg_office.png'),
+      loadImg(ASSET + `coach_${(play.setup && play.setup.gender) || 'f'}_confident.png`),
+      loadImg(ASSET + `parent_${play.parent}_${play.verdict === 'success' ? 'sincere' : play.verdict === 'hold' ? 'doubt' : 'angry'}.png`)]);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = true;
+    if (bg) { const r = Math.max(W / bg.width, H / bg.height); x.drawImage(bg, (W - bg.width * r) / 2, (H - bg.height * r) / 2, bg.width * r, bg.height * r); }
+    else { x.fillStyle = '#e9dcc0'; x.fillRect(0, 0, W, H); }
+    x.fillStyle = 'rgba(27,35,64,.35)'; x.fillRect(0, 0, W, H);
+    const round = (rx, ry, rw, rh, rr) => { x.beginPath(); x.moveTo(rx + rr, ry); x.arcTo(rx + rw, ry, rx + rw, ry + rh, rr); x.arcTo(rx + rw, ry + rh, rx, ry + rh, rr); x.arcTo(rx, ry + rh, rx, ry, rr); x.arcTo(rx, ry, rx + rw, ry, rr); x.closePath(); };
+    // 카드
+    round(36, 30, W - 72, H - 60, 26); x.fillStyle = 'rgba(251,243,223,.97)'; x.fill(); x.lineWidth = 4; x.strokeStyle = '#1b2340'; x.stroke();
+    // 인물
+    const drawFig = (img, cx, bottom, hgt) => { if (!img) return; const w = img.width * hgt / img.height; x.drawImage(img, cx - w / 2, bottom - hgt, w, hgt); };
+    drawFig(coach, 190, H - 32, 300);
+    drawFig(parentImg, W - 160, H - 32, 250);
+    // 머리글
+    x.fillStyle = '#1b2340'; x.font = `900 22px ${F}`; x.fillText('상담실의 판결 · 결과 카드', 74, 82);
+    x.fillStyle = '#6b6658'; x.font = `500 18px ${F}`; x.textAlign = 'right';
+    x.fillText(`${play.teacherName ? play.teacherName + ' 선생님 · ' : ''}${fmtDate(play.time)}`, W - 74, 82); x.textAlign = 'left';
+    const ep = { no: play.epNo, title: play.epTitle }, par = COM.parents[play.parent];
+    x.fillStyle = '#1b2340'; x.font = `900 40px ${F}`; x.fillText(`제${ep.no}화 「${ep.title}」`, 74, 138);
+    x.fillStyle = '#3d3a33'; x.font = `600 19px ${F}`;
+    x.fillText(`${COM.results[play.result]} × ${par.type} ${par.name} · ${play.difficulty} · ${fmtDur(play.durationSec)} · ${play.coachName} 코치`, 74, 172);
+    // 판결 배지 + 점수
+    const vCol = { success: '#2f9e57', hold: '#e39a1b', fail: '#d64545' }[play.verdict];
+    round(370, 202, 150, 62, 14); x.fillStyle = vCol; x.fill();
+    x.fillStyle = '#fff'; x.font = `900 34px ${F}`; x.textAlign = 'center'; x.fillText(VLABEL[play.verdict], 445, 246);
+    x.fillStyle = '#1b2340'; x.font = `900 76px ${F}`; x.fillText(String(play.total), 620, 262);
+    x.font = `700 26px ${F}`; x.fillStyle = '#6b6658'; x.fillText('/ 10', 700, 262); x.textAlign = 'left';
+    // 채점 막대
+    let yy = 292;
+    for (const [name, pts] of play.rubric) {
+      x.fillStyle = '#1b2340'; x.font = `700 19px ${F}`; x.fillText(name, 370, yy + 17);
+      for (let i = 0; i < 2; i++) { round(520 + i * 92, yy, 84, 24, 7); x.fillStyle = i < pts ? '#f2b544' : '#e2d9c2'; x.fill(); }
+      x.fillStyle = '#6b6658'; x.font = `700 17px ${F}`; x.fillText(`${pts} / 2`, 716, yy + 18);
+      yy += 36;
+    }
+    // 신뢰 그래프
+    const gx = 370, gy = 520, gw = 400, gh = 78, tl = play.timeline;
+    x.fillStyle = '#1b2340'; x.font = `700 17px ${F}`; x.fillText('신뢰 변화', gx, gy - 8);
+    x.strokeStyle = '#e2d9c2'; x.lineWidth = 1; x.strokeRect(gx, gy, gw, gh);
+    x.setLineDash([5, 5]); x.strokeStyle = '#2f9e57'; x.beginPath(); x.moveTo(gx, gy + gh * 0.3); x.lineTo(gx + gw, gy + gh * 0.3); x.stroke(); x.setLineDash([]);
+    x.strokeStyle = '#1b2340'; x.lineWidth = 3; x.beginPath();
+    tl.forEach((p, i) => { const px = gx + (tl.length === 1 ? 0 : i * gw / (tl.length - 1)), py = gy + gh * (1 - p.trust / 10); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+    x.stroke();
+    tl.forEach((p, i) => { const px = gx + (tl.length === 1 ? 0 : i * gw / (tl.length - 1)), py = gy + gh * (1 - p.trust / 10); x.fillStyle = '#9b2f3c'; x.beginPath(); x.arc(px, py, 5, 0, Math.PI * 2); x.fill(); });
+    // 로드맵 한 줄
+    x.fillStyle = '#1b2340'; x.font = `700 17px ${F}`; x.fillText('로드맵 브리핑', 810, 292 + 17);
+    x.fillStyle = '#3d3a33'; x.font = `500 15px ${F}`;
+    const all = wrapText(x, play.roadText || '', 316), lines = all.slice(0, 3);
+    lines.forEach((ln, i) => x.fillText(ln + (i === 2 && all.length > 3 ? '…' : ''), 810, 336 + i * 21));
+    x.fillStyle = '#6b6658'; x.font = `600 14px ${F}`; x.textAlign = 'center'; x.fillText('상상진학연구소 · 코치 연수', 570, H - 44); x.textAlign = 'left';
+    return c;
+  }
+  async function resultImageModal(play) {
+    if (stage.querySelector('.modal-wrap')) return;
+    const wrap = h('div', { class: 'modal-wrap' });
+    const modal = h('div', { class: 'modal img-modal' }, h('h2', null, '결과 이미지'), h('p', null, '그리는 중…'));
+    wrap.append(modal);
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    stage.append(wrap);
+    const canvas = await drawResultCard(play);
+    const url = canvas.toDataURL('image/png');
+    const fname = `상담실의판결_제${play.epNo}화_${safeName(play.teacherName) || '결과'}_${ymd()}.png`;
+    modal.innerHTML = '';
+    modal.append(h('h2', null, '결과 이미지'),
+      h('img', { class: 'result-img', src: url, alt: '결과 카드' }),
+      h('p', { class: 'muted' }, '휴대폰에서 내려받기가 안 되면 이미지를 길게 눌러 저장하세요.'),
+      h('div', { class: 'row', style: 'justify-content:flex-end' },
+        h('button', { class: 'btn ghost', onclick: () => wrap.remove() }, '닫기'),
+        h('button', { class: 'btn gold', onclick: () => canvas.toBlob(b => downloadBlob(b, fname), 'image/png') }, '이미지 내려받기')));
+  }
+
+  /* --- 입장 비밀번호 (정적 사이트용 간단 잠금) */
+  function counselHash(pw) {
+    let hsh = 2166136261;
+    for (const ch of '상담실의판결|' + String(pw)) { hsh ^= ch.codePointAt(0); hsh = Math.imul(hsh, 16777619) >>> 0; }
+    return 'h' + hsh.toString(16);
+  }
+  window.counselHash = counselHash;
+  function gateScreen() {
+    newStage('bg_title');
+    BGM.play('title');
+    const input = h('input', { class: 'text', type: 'password', placeholder: '접속 비밀번호', autocomplete: 'off' });
+    const err = h('p', { class: 'warn-line hidden' }, '비밀번호가 맞지 않아요.');
+    const enter = () => {
+      if (counselHash(input.value.trim()) === CFG.ACCESS_HASH) { store.set('counsel-unlocked', CFG.ACCESS_HASH); titleScreen(); }
+      else { err.classList.remove('hidden'); input.select(); }
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') enter(); });
+    stage.append(h('div', { class: 'title-wrap' },
+      h('div', { class: 'logo' }, '상담실의 판결'),
+      h('div', { class: 'gate' },
+        h('b', null, '연수 참가자 전용'),
+        h('p', null, '안내받은 접속 비밀번호를 입력해 주세요.'),
+        h('div', { class: 'row', style: 'justify-content:center' }, input, h('button', { class: 'btn gold', onclick: enter }, '입장')),
+        err)),
+      h('div', { class: 'credit' }, '상상진학연구소 · 코치 연수용'));
+    setTimeout(() => input.focus(), 50);
+  }
+
   /* ---------------------------------------------------- 시작 */
-  titleScreen();
+  if (CFG.ACCESS_HASH && store.get('counsel-unlocked', '') !== CFG.ACCESS_HASH) gateScreen();
+  else titleScreen();
 })();
