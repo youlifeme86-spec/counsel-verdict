@@ -383,6 +383,7 @@
             h('div', { class: 'row' }, h('b', { style: 'font-size:.95em;color:#1b2340' }, '학생 이름'), nameInput),
             h('h3', null, '학생 수준'), chips(COM.levels, 'level', (k, v) => [v.label]),
             h('h3', null, '학생 성향'), chips(COM.styles, 'style', (k, v) => [v.label, h('small', null, v.axis)]),
+            h('p', { style: 'font-size:.75em;color:#555;margin:.2em 0 0' }, `${COM.styles[P.style].label}(${COM.styles[P.style].axis}): ${COM.styles[P.style].desc}`),
             h('h3', null, '새 학년'), chips(COM.grades, 'grade', (k, v) => [v.label]),
             h('h3', null, '난이도'), chips(COM.difficulties, 'difficulty', (k, v) => [v.label]),
             h('p', { style: 'font-size:.75em;color:#555' },
@@ -1058,7 +1059,7 @@
     for (const [k, v] of Object.entries(rm.blanks)) answers[k] = fill(v);
     // 카드는 키워드만: 빈칸 정답 + 상담 중 모은 키워드 카드 (헷갈리게 하는 가짜 카드 없음)
     const st = COM.styles[P.style];
-    await say('mentor', `${colloquial(P.studentName)} 성향 카드도 챙겨. 「${st.label}」, 「${st.plan}」.`);
+    await say('mentor', `${colloquial(P.studentName)} 성향 카드도 챙겨. 「${st.label}」, 「${st.plan}」. ${st.label}(${st.axis})은 ${st.desc}야.`);
     addKeywords([st.label, st.plan]);
     let pool = [...Object.values(answers), ...S.keywords];
     pool = shuffle([...new Set(pool)]);

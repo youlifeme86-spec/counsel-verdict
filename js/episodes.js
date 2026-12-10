@@ -46,10 +46,10 @@ window.COMMON = {
     low: { label: '하위권', subjects: '1과목 집중' }
   },
   styles: {
-    EP: { label: 'EP형', plan: '하루 단위 짧은 마감', axis: '외향·즉흥' },
-    IJ: { label: 'IJ형', plan: '예비일을 넣은 주간 계획', axis: '내향·계획' },
-    ST: { label: 'ST형', plan: '대표 유형부터 단계별 체크리스트', axis: '감각·사고' },
-    NF: { label: 'NF형', plan: '목표를 먼저 함께 정하는 계획', axis: '직관·감정' }
+    EP: { label: 'EP형', plan: '하루 단위 짧은 마감', axis: '외향·즉흥', desc: '어울릴 때 힘이 나고, 그날그날 해치우는 아이' },
+    IJ: { label: 'IJ형', plan: '예비일을 넣은 주간 계획', axis: '내향·계획', desc: '혼자 조용히 집중하고, 계획대로 움직이는 아이' },
+    ST: { label: 'ST형', plan: '대표 유형부터 단계별 체크리스트', axis: '감각·사고', desc: '사실과 순서를 좋아하고, 납득돼야 움직이는 아이' },
+    NF: { label: 'NF형', plan: '목표를 먼저 함께 정하는 계획', axis: '직관·감정', desc: '의미를 먼저 보고, 칭찬과 관계에서 힘을 얻는 아이' }
   },
   grades: {
     e34: { label: '예비 초3~4', adv: '다음 학년 수학', elem: true },
