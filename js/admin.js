@@ -455,10 +455,24 @@
   }
 
   /* ---------------------------------------------- 4. 실수와 후기 */
+  const TALK_HOW = { log: '수업일지', exam: '시험지', homework: '플래너', msg: '문자', plan: '계획 말씀드리기', ask: '질문하기' };
+  function talkHow(line) { return line.need.map(x => TALK_HOW[x]).join(' 또는 '); }
   function mistakes(main, data) {
     const done = data.sessions.filter(s => s.done).map(s => s.play);
     const ng = {};
-    done.forEach(p => String(p.ngs || '').split(',').map(x => x.trim()).filter(Boolean).forEach(x => { ng[x] = ng[x] || { label: x, count: 0, teachers: new Set() }; ng[x].count++; ng[x].teachers.add(teacherOf(p)); }));
+    const stuck = {};
+    done.forEach(p => String(p.ngs || '').split(',').map(x => x.trim()).filter(Boolean).forEach(x => {
+      const m = x.match(/^막힌말(\d+)x(\d+)$/);
+      if (m) {
+        const k = p.caseKey + '#' + m[1];
+        const line = ((window.TALK || {})[p.caseKey] || [])[+m[1]];
+        stuck[k] = stuck[k] || { key: p.caseKey, idx: +m[1], text: line ? line.text : `${+m[1] + 1}번째 말`, how: line ? talkHow(line) : '', plays: 0, miss: 0 };
+        stuck[k].plays++; stuck[k].miss += +m[2];
+        return;
+      }
+      ng[x] = ng[x] || { label: x, count: 0, teachers: new Set() }; ng[x].count++; ng[x].teachers.add(teacherOf(p));
+    }));
+    const stuckRows = Object.values(stuck).map(r => Object.assign(r, { rate: Math.round(r.plays / Math.max(1, done.filter(p => p.caseKey === r.key).length) * 100) }));
     const ngRows = Object.values(ng).sort((a, b) => b.count - a.count);
     const rub = [['empathy', '공감 오프닝'], ['data', '데이터 진단'], ['fit', '유형 맞춤'], ['plan', '겨울방학 처방'], ['closing', '클로징']];
     const rubRows = rub.map(([k, l]) => ({ label: l, avg: done.length ? r1(avg(done.map(p => +p[k] || 0))) : 0 }));
@@ -471,12 +485,22 @@
         done.length ? h('div', null, rubRows.map(r => h('div', { style: 'display:grid;grid-template-columns:110px 1fr 44px;gap:8px;align-items:center;margin:8px 0' },
           h('span', null, r.label), h('div', { style: 'background:#f0ead9;border-radius:5px' }, h('div', { class: 'bar', style: `width:${Math.min(100, r.avg / maxR * 100)}%` })), h('b', { style: 'text-align:right' }, r.avg)))) : h('p', { class: 'muted' }, '끝까지 한 판이 아직 없어요.'),
         h('p', { class: 'muted' }, '항목마다 2점 만점이에요. 낮은 항목이 교육 때 짚어 줄 부분이에요.'))));
+    main.append(h('div', { class: 'box' }, h('h2', null, '학부모 말별 막힌 횟수'),
+      h('p', { class: 'muted' }, '자료, 기록 한 줄, 선생님 말 중 하나라도 잘못 고른 판을 셉니다. 막힌 비율이 높은 말이 교육 때 짚어 줄 부분이에요.'),
+      table([
+        { key: 'key', label: '케이스', show: r => caseLabel(r.key), csv: r => caseLabel(r.key), sortVal: r => -EPS[r.key].no },
+        { key: 'text', label: '학부모 말', show: r => h('span', { style: 'white-space:normal' }, `“${r.text}”`) },
+        { key: 'how', label: '푸는 법' },
+        { key: 'plays', label: '막힌 판', num: true },
+        { key: 'rate', label: '막힌 비율(%)', num: true },
+        { key: 'miss', label: '실수 합계', num: true }
+      ], stuckRows, { sort: 'plays', empty: '새 방식으로 끝까지 한 판이 아직 없어요.' })));
     main.append(h('div', { class: 'box' }, h('h2', null, '케이스별 헛발질 (끝까지 한 판 평균)'),
       table([
         { key: 'key', label: '케이스', show: c => caseLabel(c.key), sortVal: c => -EPS[c.key].no },
         { key: 'n', label: '판 수', num: true },
-        { key: 'wrong', label: '엉뚱한 자료 제시', num: true, sortVal: c => c.wrong === null ? -1 : c.wrong },
-        { key: 'traps', label: '함정', num: true, sortVal: c => c.traps === null ? -1 : c.traps },
+        { key: 'wrong', label: '자료·기록 잘못 고름', num: true, sortVal: c => c.wrong === null ? -1 : c.wrong },
+        { key: 'traps', label: '말 잘못 고름(함정)', num: true, sortVal: c => c.traps === null ? -1 : c.traps },
         { key: 'hints', label: '힌트 사용', num: true, sortVal: c => c.hints === null ? -1 : c.hints }
       ], wrong, { sort: 'wrong' })));
     const bcols = [

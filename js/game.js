@@ -259,12 +259,20 @@
     msg: { name: '주고받은 문자', short: '문자', rule: '연락과 약속 (미리 알렸는지)' }
   };
   function setupTalk() {
-    const data = (window.TALK || {})[S.key];
-    S.talk = !!(data && P.grade === 'm3' && S.subj === nativeSubject(S.key));
+    const base = (window.TALK || {})[S.key];
+    S.talk = !!base;
     if (!S.talk) return;
     S.ep = JSON.parse(JSON.stringify(S.ep));
+    let data = JSON.parse(JSON.stringify(base));
+    // 학년·과목 버전: 초2는 grades.js 바꿔 쓰기 규칙(시험→평가 등)을 먼저 적용하고, js/talk_var.js 문장으로 덮어쓴다
+    const GL = GRADE_LAYER[P.grade];
+    if (GL && GL.rewrite) { const rules = GL.rewrite.map(([a, b]) => [new RegExp(a, 'g'), b]); data = mapStrings(data, t => gradeRewrite(t, rules)); }
+    const V = (window.TALK_VAR || {})[S.key] || {};
+    const layers = GL ? [V[P.grade + '.common'], V[P.grade + '.' + S.subj]] : (S.subj !== nativeSubject(S.key) ? [V['m3.' + S.subj]] : []);
+    for (const layer of layers) if (layer) for (const [path, val] of Object.entries(layer)) setPath(data, path, val);
     for (const id of TALK_EV) Object.assign(S.evidence[id], TALK_NAMES[id]);
-    S.ep.testimony.lines = data.map((l, i) => Object.assign({ id: 't' + i }, JSON.parse(JSON.stringify(l))));
+    if (GL && GL.rewrite) S.evidence.exam.name = gradeRewrite('시험지', GL.rewrite.map(([a, b]) => [new RegExp(a, 'g'), b]));
+    S.ep.testimony.lines = data.map((l, i) => Object.assign({ id: 't' + i }, l));
     S.ep.required = S.ep.testimony.lines.map(l => l.id);
     // 결정적 한 마디 후보: 원래 증언의 키워드를 풀 때마다 나눠 준다
     const kws = [];
@@ -294,6 +302,7 @@
     C: '(휴대폰을 내려놓으며) …그랬어요?',
     D: '…그건 몰랐습니다. 계속 말씀해 보시죠.'
   };
+  function talkMiss(line) { S.talkMiss = S.talkMiss || {}; S.talkMiss[line.id] = (S.talkMiss[line.id] || 0) + 1; }
   function talkNeedText(line) {
     return line.need.filter(x => TALK_NAMES[x]).map(x => `「${TALK_NAMES[x].name}」`).join(' 또는 ');
   }
@@ -311,7 +320,7 @@
     const o = opts[i];
     await say('coach', o.text);
     if (o.ok) { await cutin(); await talkSolve(line); return; }
-    recordNg(o.ng, o.text, '증언'); S.traps++;
+    recordNg(o.ng, o.text, '증언'); S.traps++; talkMiss(line);
     changeTrust(-1, o.ng);
     if (S.trust <= 0) return;
     await say('parent', COM.parentWrong[S.ep.parent], { expr: 'angry' });
@@ -330,6 +339,7 @@
   async function talkPlan(line) {
     if (line.need.includes('plan')) return talkSay(line, '어떻게 말씀드릴까?');
     await say('coach', '방학 계획을 먼저 말씀드리면요…');
+    talkMiss(line);
     changeTrust(-1, '계획부터 꺼냄');
     if (S.trust <= 0) return;
     await say('parent', '계획은 나중에 듣죠. 제 말에 먼저 답해 주세요.', { expr: 'doubt' });
@@ -339,7 +349,7 @@
     if (!line.need.includes(id)) {
       showEvidence(id);
       await say('coach', `${EVD()[id].name}를 보시면…`);
-      S.wrongPresents++;
+      S.wrongPresents++; talkMiss(line);
       changeTrust(-S.diff.penalty, '엉뚱한 자료 제시');
       hideEvidence();
       if (S.trust <= 0) return;
@@ -360,7 +370,7 @@
     UI.pop.querySelector('p').textContent = fill(r.text);
     await say('coach', `여기 보시면, ${r.text}`);
     if (!r.ok) {
-      S.wrongPresents++;
+      S.wrongPresents++; talkMiss(line);
       changeTrust(-1, '맞지 않는 기록');
       hideEvidence();
       if (S.trust <= 0) return;
@@ -908,8 +918,8 @@
     await titleCard(`제${S.ep.no}화`, S.ep.title, 1500);
     await say('narration', S.ep.summary);
     if (S.talk) {
-      await say('mentor', `${coachName()}, 내일 ${parentOf().name} 상담이지? 자료는 네 가지야. 수업일지, 시험지, 공부 플래너, 주고받은 문자.`);
-      await say('mentor', '고르는 법은 간단해. 수업 얘기엔 수업일지, 점수 얘기엔 시험지, 집에서 한 일엔 플래너, 연락 얘기엔 문자. 앞으로의 얘기엔 계획을 말씀드리고, 속마음이 궁금하면 질문하기야.');
+      await say('mentor', `${coachName()}, 내일 ${parentOf().name} 상담이지? 자료는 네 가지야. 수업일지, ${EVD().exam.name}, 공부 플래너, 주고받은 문자.`);
+      await say('mentor', `고르는 법은 간단해. 수업 얘기엔 수업일지, 점수 얘기엔 ${EVD().exam.name}, 집에서 한 일엔 플래너, 연락 얘기엔 문자. 앞으로의 얘기엔 계획을 말씀드리고, 속마음이 궁금하면 질문하기야.`);
       S.packed = [...TALK_EV];
     } else {
     await say('mentor', `${coachName()}, 내일 ${parentOf().name} 상담이지? 가져갈 자료는 딱 ${COM.prepLimit}개만 골라. 상담 파일이 무거우면 말이 흐려져.`);
@@ -1414,7 +1424,7 @@
     const closing = S.finalTries === 1 ? 2 : S.finalTries === 2 ? 1 : 0;
     return [
       ['공감 오프닝', empathy, '첫마디와 돌발 상황에서 감정을 먼저 받았는가'],
-      ['데이터 진단', data, `엉뚱한 자료 제시 ${S.wrongPresents}회`],
+      ['데이터 진단', data, S.talk ? `자료·기록 잘못 고름 ${S.wrongPresents}회` : `엉뚱한 자료 제시 ${S.wrongPresents}회`],
       ['유형 맞춤', fit, `함정(책임 전가·추상적 약속 등) ${S.traps}회` + (S.typeGuessRight === null ? '' : S.typeGuessRight ? ' · 유형 판정 성공' : ' · 유형 판정 실패')],
       ['겨울방학 처방', plan, `로드맵 빈칸 ${S.roadCorrect} / ${S.roadTotal}`],
       ['클로징', closing, S.finalTries === 1 ? '진짜 걱정을 한 번에 짚음' : S.finalTries === 2 ? '두 번째에 짚음' : '선배가 대신 짚어 줌']
@@ -1466,7 +1476,8 @@
       total,
       wrongPresents: S.wrongPresents,
       traps: S.traps,
-      ngs: S.ngs.map(n => n.label).join(', '),
+      // 새 상담 방식: 막힌 학부모 말을 '막힌말<번호>x<실수 수>'로 함께 남긴다 (관리자 '학부모 말별 막힌 횟수' 표)
+      ngs: S.ngs.map(n => n.label).concat(S.talk ? Object.entries(S.talkMiss || {}).map(([id, n]) => `막힌말${id.slice(1)}x${n}`) : []).join(', '),
       retries: S.retries,
       hintsUsed: S.hintsUsed,
       durationSec: Math.round((Date.now() - S.startedAt) / 1000),
