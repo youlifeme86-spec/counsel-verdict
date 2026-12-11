@@ -221,6 +221,8 @@
   window.__counselEpisodeFor = (key, choice, grade) => episodeFor(key, choice, grade).ep; // 자동 테스트용
   window.__counselFill = t => fill(t);
   window.__counselEvidence = () => EVD();
+  window.__counselState = () => S; // 자동 테스트용
+  window.__counselStart = o => { Object.assign(P, o); startGame(); }; // 자동 테스트용
 
   function newRun() {
     const key = epKey(P.result, P.parent);
@@ -244,6 +246,130 @@
       sessionId: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       startedAt: Date.now()
     };
+    setupTalk();
+  }
+
+  /* ---------------------------------------------------- 새 상담 방식 (js/talk.js)
+     중3 + 케이스 기본 과목일 때: 학부모 말 → 자료 4개 중 하나 → 기록 한 줄 → 선생님 말 */
+  const TALK_EV = ['log', 'exam', 'homework', 'msg'];
+  const TALK_NAMES = {
+    log: { name: '수업일지', short: '수업일지', rule: '수업에서 한 일 (진도·과제 안내·코칭)' },
+    exam: { name: '시험지', short: '시험지', rule: '점수 안쪽 사정 (문항별 결과)' },
+    homework: { name: '공부 플래너', short: '플래너', rule: '아이가 집에서 한 일 (체크·밀린 날·메모)' },
+    msg: { name: '주고받은 문자', short: '문자', rule: '연락과 약속 (미리 알렸는지)' }
+  };
+  function setupTalk() {
+    const data = (window.TALK || {})[S.key];
+    S.talk = !!(data && P.grade === 'm3' && S.subj === nativeSubject(S.key));
+    if (!S.talk) return;
+    S.ep = JSON.parse(JSON.stringify(S.ep));
+    for (const id of TALK_EV) Object.assign(S.evidence[id], TALK_NAMES[id]);
+    S.ep.testimony.lines = data.map((l, i) => Object.assign({ id: 't' + i }, JSON.parse(JSON.stringify(l))));
+    S.ep.required = S.ep.testimony.lines.map(l => l.id);
+    // 결정적 한 마디 후보: 원래 증언의 키워드를 풀 때마다 나눠 준다
+    const kws = [];
+    const grab = o => { for (const k of ((o || {}).keywords || [])) if (!kws.includes(k)) kws.push(k); };
+    for (const l of EPS[S.key].testimony.lines) {
+      grab(l.press);
+      for (const e of Object.values(l.present || {})) { grab(e); for (const f of (e.followUp || [])) grab(f); }
+    }
+    if (!kws.includes(S.ep.final.answer)) kws.push(S.ep.final.answer);
+    S.talkKw = kws;
+  }
+  function talkGiveKeywords() {
+    const n = S.ep.testimony.lines.length;
+    const done = Object.keys(S.solved).length;
+    const upto = done >= n ? S.talkKw.length : Math.ceil(S.talkKw.length * done / n);
+    addKeywords(S.talkKw.slice(0, upto));
+  }
+  const TALK_DECOY = {
+    log: ['예정 수업 모두 진행', '다음 수업 진도 안내', '출석 체크'],
+    exam: ['성적표 총점', '반 평균과 비교한 점수', '객관식 정답 수'],
+    homework: ['과제 체크율 평균', '주간 공부 시간 합계', '플래너 표지의 목표 한 줄'],
+    msg: ['수업 일정 안내 문자', '수업료 안내 문자', '보강 시간 확인 문자']
+  };
+  const TALK_OK = {
+    A: '…그렇게 말씀해 주시니 이해가 되네요.',
+    B: '아, 그건 몰랐어요. 그럼 어떻게 하면 돼요?',
+    C: '(휴대폰을 내려놓으며) …그랬어요?',
+    D: '…그건 몰랐습니다. 계속 말씀해 보시죠.'
+  };
+  function talkNeedText(line) {
+    return line.need.filter(x => TALK_NAMES[x]).map(x => `「${TALK_NAMES[x].name}」`).join(' 또는 ');
+  }
+  async function talkSolve(line) {
+    S.solved[line.id] = true;
+    changeTrust(1, '오해가 풀림');
+    if (S.trust <= 0) return;
+    await say('parent', line.reply || TALK_OK[S.ep.parent], { expr: line.reply ? 'sincere' : 'surprise' });
+    await say('mentor', `방금 그 말의 속뜻은 이거였어. ${line.hidden}`);
+    talkGiveKeywords();
+  }
+  async function talkSay(line, prompt) {
+    const opts = shuffle(line.say.map(x => x));
+    const i = await choose(prompt, opts.map(o => o.text));
+    const o = opts[i];
+    await say('coach', o.text);
+    if (o.ok) { await cutin(); await talkSolve(line); return; }
+    recordNg(o.ng, o.text, '증언'); S.traps++;
+    changeTrust(-1, o.ng);
+    if (S.trust <= 0) return;
+    await say('parent', COM.parentWrong[S.ep.parent], { expr: 'angry' });
+    await say('mentor', `그 말은 「${o.ng}」로 들려. 다른 말을 골라 봐.`);
+  }
+  async function talkPress(line) {
+    if (line.need.includes('ask')) return talkSay(line, '어떻게 여쭤 볼까?');
+    await say('coach', '그 말씀, 조금 더 여쭤 봐도 될까요?');
+    if (line.clue) {
+      await say('parent', line.clue, { expr: 'normal' });
+      await say('mentor', line.need.includes('plan') ? '원하시는 게 나왔지? 이제 계획을 말씀드릴 때야.' : '방금 말에 힌트가 있어. 어떤 자료 얘기를 하신 건지 들어 봐.');
+    } else {
+      await say('parent', COM.parentNoPress[S.ep.parent], { expr: 'doubt' });
+    }
+  }
+  async function talkPlan(line) {
+    if (line.need.includes('plan')) return talkSay(line, '어떻게 말씀드릴까?');
+    await say('coach', '방학 계획을 먼저 말씀드리면요…');
+    changeTrust(-1, '계획부터 꺼냄');
+    if (S.trust <= 0) return;
+    await say('parent', '계획은 나중에 듣죠. 제 말에 먼저 답해 주세요.', { expr: 'doubt' });
+    await say('mentor', line.need.includes('ask') ? '계획은 아직 일러. 이 말은 마음을 먼저 들어야 해.' : `계획은 아직 일러. 이 말은 ${talkNeedText(line)}로 풀어 봐.`);
+  }
+  async function talkPresent(line, id) {
+    if (!line.need.includes(id)) {
+      showEvidence(id);
+      await say('coach', `${EVD()[id].name}를 보시면…`);
+      S.wrongPresents++;
+      changeTrust(-S.diff.penalty, '엉뚱한 자료 제시');
+      hideEvidence();
+      if (S.trust <= 0) return;
+      await say('parent', COM.parentWrong[S.ep.parent], { expr: 'doubt' });
+      const right = talkNeedText(line);
+      await say('mentor', `이 말은 ${TALK_NAMES[id].rule.split(' (')[0]} 얘기가 아니야. ` + (right ? `${right} 쪽을 봐.` : (line.need.includes('ask') ? '자료보다 마음을 먼저 여쭤 봐.' : '자료보다 계획을 말씀드릴 때야.')));
+      return;
+    }
+    // 같은 자료 안의 기록 줄: 이 케이스 모든 말에서 이 자료의 기록을 모은다
+    const recs = [];
+    for (const l of S.ep.testimony.lines) for (const r of (l.records || [])) if (r.ev === id) recs.push({ text: r.text, ok: l.id === line.id && r.ok });
+    for (const t of TALK_DECOY[id]) { if (recs.length >= 3) break; if (!recs.some(r => r.text === t)) recs.push({ text: t, ok: false }); }
+    const pick = shuffle(recs);
+    showEvidence(id);
+    await say('coach', `${parentOf().title}, ${EVD()[id].name} 같이 보실래요?`);
+    const i = await choose(`${EVD()[id].name}에서 이 말과 맞는 기록은?`, pick.map(r => r.text));
+    const r = pick[i];
+    UI.pop.querySelector('p').textContent = fill(r.text);
+    await say('coach', `여기 보시면, ${r.text}`);
+    if (!r.ok) {
+      S.wrongPresents++;
+      changeTrust(-1, '맞지 않는 기록');
+      hideEvidence();
+      if (S.trust <= 0) return;
+      await say('parent', COM.parentWrong[S.ep.parent], { expr: 'doubt' });
+      await say('mentor', '자료는 맞아. 그런데 고른 기록이 이 말과 안 맞아. 같은 자료에서 다른 줄을 찾아봐.');
+      return;
+    }
+    await talkSay(line, '이 기록으로 뭐라고 말씀드릴까?');
+    hideEvidence();
   }
 
 
@@ -557,6 +683,7 @@
       const k = e.key.toLowerCase();
       if (k === 'q') actionResolve({ type: 'press' });
       if (k === 'e') actionResolve({ type: 'present' });
+      if (k === 'w' && S && S.talk) actionResolve({ type: 'plan' });
       if (e.key === 'ArrowLeft') actionResolve({ type: 'prev' });
       if (e.key === 'ArrowRight') actionResolve({ type: 'next' });
     }
@@ -606,7 +733,7 @@
   function showEvidence(id) {
     const ev = EVD()[id];
     UI.pop.innerHTML = '';
-    UI.pop.append(pic(`ev_${id}`, `${ev.name}\nev_${id}.png`, 'ev-img'), h('b', null, ev.name), h('p', null, fill(S.ep.evidenceDetail[id] || '')));
+    UI.pop.append(pic(`ev_${id}`, `${ev.name}\nev_${id}.png`, 'ev-img'), h('b', null, ev.name), h('p', null, S.talk ? TALK_NAMES[id].rule : fill(S.ep.evidenceDetail[id] || '')));
     UI.pop.classList.add('on');
   }
   const hideEvidence = () => UI.pop.classList.remove('on');
@@ -704,10 +831,10 @@
         h('button', { class: 'btn ghost', onclick: () => close(null) }, '닫기')));
 
       const list = h('div', { class: 'ev-list' });
-      const sol = mode === 'present' && line && (S.wrongByLine[line.id] || 0) >= 2 && !S.solved[line.id] ? solutionFor(line) : null;
+      const sol = S.talk ? null : mode === 'present' && line && (S.wrongByLine[line.id] || 0) >= 2 && !S.solved[line.id] ? solutionFor(line) : null;
       const suggest = sol ? sol.id : null;
-      const all = [...S.packed];
-      if (mode === 'present') for (const id of COM.prepPool) if (!all.includes(id)) all.push(id);
+      const all = S.talk ? [...TALK_EV] : [...S.packed];
+      if (mode === 'present' && !S.talk) for (const id of COM.prepPool) if (!all.includes(id)) all.push(id);
       for (const id of all) {
         const ev = EVD()[id];
         const packed = S.packed.includes(id);
@@ -717,7 +844,7 @@
         },
           pic(`ev_${id}`, ev.short, 'ev-img'),
           h('b', null, ev.name),
-          packed ? fill(S.ep.evidenceDetail[id] || '') : '챙겨 오지 않은 자료 · 휴대폰에서 찾기 (신뢰 −1)'
+          S.talk ? TALK_NAMES[id].rule : packed ? fill(S.ep.evidenceDetail[id] || '') : '챙겨 오지 않은 자료 · 휴대폰에서 찾기 (신뢰 −1)'
         ));
       }
       box.append(list);
@@ -780,6 +907,11 @@
     UI.banner.textContent = '상담 전날 밤';
     await titleCard(`제${S.ep.no}화`, S.ep.title, 1500);
     await say('narration', S.ep.summary);
+    if (S.talk) {
+      await say('mentor', `${coachName()}, 내일 ${parentOf().name} 상담이지? 자료는 네 가지야. 수업일지, 시험지, 공부 플래너, 주고받은 문자.`);
+      await say('mentor', '고르는 법은 간단해. 수업 얘기엔 수업일지, 점수 얘기엔 시험지, 집에서 한 일엔 플래너, 연락 얘기엔 문자. 앞으로의 얘기엔 계획을 말씀드리고, 속마음이 궁금하면 질문하기야.');
+      S.packed = [...TALK_EV];
+    } else {
     await say('mentor', `${coachName()}, 내일 ${parentOf().name} 상담이지? 가져갈 자료는 딱 ${COM.prepLimit}개만 골라. 상담 파일이 무거우면 말이 흐려져.`);
 
     // 자료 고르기
@@ -814,6 +946,7 @@
       UI.layer.append(ov);
     });
     S.packed.push(...COM.alwaysPacked);
+    }
 
     // 3축 자가진단 O/X
     await say('mentor', '좋아. 이제 상담 전에 스스로 점검해 보자. 맞힌 건 진단 메모로 파일에 넣어 둘게.');
@@ -824,7 +957,7 @@
       const items = [];
       const ok = h('button', { class: 'btn gold', disabled: true }, '채점하기');
       box.append(h('h3', { style: 'margin:0 0 .4em' }, '상담 전 자가진단 (O / X)'));
-      box.append(h('p', { style: 'font-size:.75em;margin:0 0 .4em' }, '챙긴 자료: ' + S.packed.filter(x => COM.prepPool.includes(x)).map(x => `${EVD()[x].short} — ${fill(S.ep.evidenceDetail[x])}`).join(' / ')));
+      if (!S.talk) box.append(h('p', { style: 'font-size:.75em;margin:0 0 .4em' }, '챙긴 자료: ' + S.packed.filter(x => COM.prepPool.includes(x)).map(x => `${EVD()[x].short} — ${fill(S.ep.evidenceDetail[x])}`).join(' / ')));
       S.ep.quiz.forEach((q, i) => {
         const bO = h('button', null, 'O'), bX = h('button', null, 'X');
         const row = h('div', { class: 'quiz-item' }, h('span', null, fill(q.q)), bO, bX);
@@ -888,6 +1021,7 @@
     UI.actions.append(
       h('button', { onclick: act('press') }, '질문하기', h('small', null, 'Q')),
       h('button', { class: 'present', onclick: act('present') }, '자료 제시', h('small', null, 'E')),
+      S.talk ? h('button', { onclick: act('plan') }, '계획 말씀드리기', h('small', null, 'W')) : null,
       h('button', { class: 'hint', onclick: act('hint') }, `선배 힌트 ${S.diff.hints > 50 ? '∞' : S.hintsLeft}`)
     );
   }
@@ -948,8 +1082,20 @@
       if (a.type === 'hint') { await giveHint(line); continue; }
 
       const solvedBefore = Object.keys(S.solved).length;
-      if (a.type === 'press') await doPress(line);
-      if (a.type === 'present') {
+      if (S.talk && S.solved[line.id] && a.type !== 'hint') { await say('mentor', '이 말은 이미 풀었어. ◀ ▶로 다른 말을 보자.'); continue; }
+      if (S.talk && a.type === 'plan') await talkPlan(line);
+      if (S.talk && a.type === 'press') await talkPress(line);
+      if (S.talk && a.type === 'present') {
+        const ev = await openFile('present', line);
+        if (!ev) continue;
+        await talkPresent(line, ev);
+        if (S.trust > 0 && !S.solved[line.id]) {
+          S.wrongByLine[line.id] = (S.wrongByLine[line.id] || 0) + 1;
+          if (S.wrongByLine[line.id] >= 2) await easyHint(line);
+        }
+      }
+      if (!S.talk && a.type === 'press') await doPress(line);
+      if (!S.talk && a.type === 'present') {
         const ev = await openFile('present', line);
         if (!ev) continue;
         await doPresent(line, ev);
@@ -988,6 +1134,11 @@
     return null;
   }
   async function easyHint(line) {
+    if (S.talk) {
+      const right = talkNeedText(line);
+      await say('mentor', right ? `쉬운 힌트! 이 말에는 ${right}를 꺼내 봐.` : (line.need.includes('ask') ? '쉬운 힌트! 이 말은 자료 말고 질문하기로 마음을 먼저 여쭤 봐.' : '쉬운 힌트! 이 말은 계획 말씀드리기로 풀어.'));
+      return;
+    }
     const sol = solutionFor(line);
     const first = !S.easyShown[line.id];
     S.easyShown[line.id] = true;
@@ -1000,13 +1151,17 @@
     await say('mentor', msg);
   }
 
+  function talkHint(line) {
+    const right = talkNeedText(line);
+    return `이 말 속뜻을 생각해 봐. ` + (right ? `그 뜻을 보여 줄 자료는 ${right}야.` : line.need.includes('ask') ? '지금은 자료보다 마음을 먼저 여쭤 볼 때야.' : '지금은 앞으로의 계획을 말씀드릴 때야.');
+  }
   async function giveHint(line) {
     const reqDone = S.ep.required.every(id => S.solved[id]);
     if (S.diff.hints <= 0) { await say('mentor', '이번엔 힌트 없이 해 보자. 네 상담이니까.'); return; }
     if (S.hintsLeft <= 0) { await say('mentor', '힌트는 다 썼어. 상담 파일을 다시 열어 봐.'); return; }
     if (S.diff.hints < 50) S.hintsLeft--;
     S.hintsUsed++;
-    await say('mentor', reqDone && !S.keywords.has(fill(S.ep.final.answer)) ? S.ep.final.missingHint : (S.solved[line.id] ? '이 문장은 이미 풀었어. 다른 문장을 보자.' : line.hint));
+    await say('mentor', reqDone && !S.keywords.has(fill(S.ep.final.answer)) ? S.ep.final.missingHint : (S.solved[line.id] ? '이 문장은 이미 풀었어. 다른 문장을 보자.' : S.talk ? talkHint(line) : line.hint));
   }
 
   async function doPress(line) {
