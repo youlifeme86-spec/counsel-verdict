@@ -105,6 +105,8 @@
   }
 
   /* ---------------------------------------------------- 상태 */
+  // 예전 기록(MBTI 키 EP·IJ 등)이 남아 있어도 깨지지 않게 '50% 안팎'으로 맞춤
+  function styleOf() { if (!window.COMMON.styles[P.style]) P.style = 'M'; return window.COMMON.styles[P.style]; }
   const saved = store.get('counsel-profile', {});
   const P = {
     gender: saved.gender || 'f',
@@ -112,7 +114,7 @@
     teacherName: saved.teacherName || '',
     studentName: saved.studentName || '민준',
     level: saved.level || 'mid',
-    style: saved.style || 'IJ',
+    style: saved.style || 'M',
     grade: (saved.grade && (window.COMMON.grades || {})[saved.grade]) ? saved.grade : 'm3',
     result: saved.result || 'Bad',
     parent: saved.parent || 'D',
@@ -129,8 +131,8 @@
     .replace(/\{grade\}/g, COM.grades[P.grade].label)
     .replace(/\{adv\}/g, advFor())
     .replace(/\{subjects\}/g, levelSubjects())
-    .replace(/\{style\}/g, COM.styles[P.style].label)
-    .replace(/\{plan\}/g, COM.styles[P.style].plan)
+    .replace(/\{style\}/g, styleOf().label)
+    .replace(/\{plan\}/g, styleOf().plan)
     .replace(/\{title\}/g, S ? parentOf().title : '어머님');
 
   function epKey(result, parent) { return result + '-' + parent; }
@@ -602,8 +604,8 @@
           h('div', null,
             h('div', { class: 'row' }, h('b', { style: 'font-size:.95em;color:#1b2340' }, '학생 이름'), nameInput),
             h('h3', null, '학생 수준'), chips(COM.levels, 'level', (k, v) => [v.label]),
-            h('h3', null, '학생 성향'), chips(COM.styles, 'style', (k, v) => [v.label, h('small', null, v.axis)]),
-            h('p', { style: 'font-size:.75em;color:#555;margin:.2em 0 0' }, `${COM.styles[P.style].label}(${COM.styles[P.style].axis}): ${COM.styles[P.style].desc}`),
+            h('h3', null, '과제 달성률'), chips(COM.styles, 'style', (k, v) => [v.label, h('small', null, v.axis)]),
+            h('p', { style: 'font-size:.75em;color:#555;margin:.2em 0 0' }, `${styleOf().label}(${styleOf().axis}): ${styleOf().desc}`),
             h('h3', null, '학년'), chips(COM.grades, 'grade', (k, v) => [v.label]),
             h('h3', null, '난이도'), chips(COM.difficulties, 'difficulty', (k, v) => [v.label]),
             h('p', { style: 'font-size:.75em;color:#555' },
@@ -1310,8 +1312,8 @@
     const answers = {};
     for (const [k, v] of Object.entries(rm.blanks)) answers[k] = fill(v);
     // 카드는 키워드만: 빈칸 정답 + 상담 중 모은 키워드 카드 (헷갈리게 하는 가짜 카드 없음)
-    const st = COM.styles[P.style];
-    await say('mentor', `${colloquial(P.studentName)} 성향 카드도 챙겨. 「${st.label}」, 「${st.plan}」. ${st.label}(${st.axis})은 ${st.desc}야.`);
+    const st = styleOf();
+    await say('mentor', `${colloquial(P.studentName)} 과제 달성률 카드도 챙겨. 「${st.label}」, 「${st.plan}」. ${st.label}(${st.axis})은 ${st.desc}야.`);
     addKeywords([st.label, st.plan]);
     let pool = [...Object.values(answers), ...S.keywords];
     pool = shuffle([...new Set(pool)]);
@@ -1464,7 +1466,7 @@
       coachGender: P.gender === 'f' ? '여' : '남',
       studentName: P.studentName,
       level: COM.levels[P.level].label,
-      style: COM.styles[P.style].label,
+      style: styleOf().label,
       grade: COM.grades[P.grade].label,
       result: S.ep.result,
       parentType: COM.parents[S.ep.parent].type,
