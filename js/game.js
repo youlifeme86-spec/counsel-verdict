@@ -474,8 +474,10 @@
       h('div', { class: 'logo-sub' }, '겨울방학 상담 시뮬레이션'),
       h('div', { class: 'row' },
         h('button', { class: 'btn gold big', onclick: coachScreen }, '시작하기'),
-        h('button', { class: 'btn ghost big', onclick: recordsScreen }, '기록 보기')
+        h('button', { class: 'btn ghost big', onclick: recordsScreen }, '기록 보기'),
+        h('a', { class: 'btn gold big', href: 'new/', style: 'text-decoration:none' }, '✨ 새 버전 EP.01')
       ),
+      h('div', { class: 'logo-sub', style: 'font-size:.7em;margin-top:.2em' }, '지금 화면은 클래식 모드예요'),
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: () => noteScreen() }, '📒 상담 노트'),
         h('button', { class: 'btn ghost', onclick: () => rankingScreen('all') }, '🏆 랭킹'),
